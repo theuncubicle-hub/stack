@@ -29,7 +29,8 @@ jobs:
     runs-on: ${{ inputs.runner || 'xcode-27' }}
     timeout-minutes: 20
     env:
-      TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      # Team ID is public (it appears in every signed app); kept here so a stray space in a secret can't break uploads.
+      TEAM_ID: W3F6726WSW
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
       ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
     steps:
