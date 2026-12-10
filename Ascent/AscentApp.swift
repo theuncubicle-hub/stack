@@ -10,6 +10,8 @@ struct AscentApp: App {
                 .preferredColorScheme(.dark)
                 .ignoresSafeArea()
                 .statusBarHidden(true)
+                // ascentgame:// links (App Store In-App Events) just open the game on its menu.
+                .onOpenURL { _ in }
         }
     }
 }

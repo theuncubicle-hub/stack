@@ -36,6 +36,10 @@ targets:
       path: Ascent/Info.plist
       properties:
         CFBundleDisplayName: ASCENT
+        CFBundleURLTypes:
+          - CFBundleURLName: com.theuncubicle.ascent
+            CFBundleURLSchemes:
+              - ascentgame
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen:
