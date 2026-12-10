@@ -1,0 +1,19 @@
+# One-time: turns on Game Center and creates the high-score leaderboard and the Remove Ads purchase.
+name: App Store Connect setup
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [ci/asc_setup.py]
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install pyjwt cryptography requests
+      - env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: python3 ci/asc_setup.py

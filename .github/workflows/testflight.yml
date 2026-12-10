@@ -1,0 +1,110 @@
+# Builds ASCENT in the cloud and sends it to TestFlight. Runs only when started
+# by hand (Actions tab → "Send to TestFlight" → Run workflow), once a batch of
+# changes is ready, to save Mac build minutes.
+# Apple's cloud signing signs the app during the upload.
+#
+# Needs these repository secrets (Settings → Secrets and variables → Actions):
+#   APPLE_TEAM_ID   – your 10-character Team ID from developer.apple.com/account
+#   ASC_KEY_ID      – App Store Connect API key ID
+#   ASC_ISSUER_ID   – App Store Connect issuer ID
+#   ASC_KEY_P8      – the full text of the downloaded AuthKey_XXXX.p8 file
+name: Send to TestFlight
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Cloud Mac pool (switch if one is busy)
+        type: choice
+        options: [xcode-27, macos-26]
+        default: xcode-27
+
+concurrency:
+  group: testflight
+  cancel-in-progress: true
+
+jobs:
+  testflight:
+    # The xcode-27 image has the iOS 27 SDK Apple will require from April 2027.
+    runs-on: ${{ inputs.runner || 'xcode-27' }}
+    timeout-minutes: 20
+    env:
+      TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Report Xcode version
+        run: echo "::notice title=Xcode in use::$(xcodebuild -version | tr '\n' ' ') SDK $(xcrun --sdk iphoneos --show-sdk-version)"
+
+      - name: Check secrets are set
+        run: |
+          missing=0
+          for name in TEAM_ID ASC_KEY_ID ASC_ISSUER_ID; do
+            if [ -z "${!name}" ]; then echo "::error::Missing secret for $name"; missing=1; fi
+          done
+          exit $missing
+
+      - name: Generate Xcode project
+        run: |
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          xcodegen generate
+
+      - name: Save App Store Connect key
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/keys"
+          printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/keys/AuthKey.p8"
+
+      - name: Archive
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -project Ascent.xcodeproj \
+            -scheme Ascent \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/Ascent.xcarchive" \
+            -skipPackagePluginValidation \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee "$RUNNER_TEMP/archive.log" | grep -E "error:|BUILD|ARCHIVE" || true
+          if ! grep -q "ARCHIVE SUCCEEDED" "$RUNNER_TEMP/archive.log"; then
+            grep -E "error:|requires a provisioning profile|No profiles|Signing for" "$RUNNER_TEMP/archive.log" | sort -u | head -30 | while IFS= read -r line; do echo "::error::$line"; done
+            exit 1
+          fi
+
+      # The archive is unsigned. Attach the Game Center permission with codesign;
+      # Apple's cloud signing keeps it when it re-signs during the upload.
+      - name: Attach Game Center permission
+        run: |
+          app="$RUNNER_TEMP/Ascent.xcarchive/Products/Applications/Ascent.app"
+          find "$app/Frameworks" -maxdepth 1 \( -name "*.framework" -o -name "*.dylib" \) -exec codesign --force --sign - {} \; 2>/dev/null || true
+          codesign --force --sign - --entitlements Ascent/Ascent.entitlements "$app"
+          codesign -d --entitlements :- "$app" 2>/dev/null | grep -q game-center \
+            && echo "::notice::Game Center permission found" \
+            || { echo "::error::Game Center permission missing from the build"; exit 1; }
+
+      - name: Upload to TestFlight
+        run: |
+          set -o pipefail
+          sed "s/TEAM_ID_PLACEHOLDER/$TEAM_ID/" ci/ExportOptions.plist > "$RUNNER_TEMP/ExportOptions.plist"
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/Ascent.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/keys/AuthKey.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+          echo "::notice title=TestFlight::Build ${{ github.run_number }} uploaded. It appears in TestFlight after Apple finishes processing (usually 5–20 minutes)."
+
+      - name: Remove key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/keys"

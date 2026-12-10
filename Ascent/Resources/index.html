@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>ASCENT</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+  html,body{width:100%;height:100%;overflow:hidden;background:#0b1030;font-family:-apple-system,"SF Pro Rounded","Helvetica Neue",Arial,sans-serif;color:#fff;touch-action:none}
+  #game{position:fixed;inset:0;width:100%;height:100%;display:block}
+  .layer{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none;padding:env(safe-area-inset-top) 20px env(safe-area-inset-bottom)}
+  .layer[hidden]{display:none}
+  .layer .tap{pointer-events:auto}
+  #hud{justify-content:flex-start;padding-top:calc(env(safe-area-inset-top) + 34px)}
+  #score{font-size:84px;font-weight:800;letter-spacing:-2px;text-shadow:0 4px 24px rgba(0,0,0,.35)}
+  #combo{margin-top:4px;font-size:18px;font-weight:800;letter-spacing:3px;color:#ffe066;opacity:0;transition:opacity .2s}
+  #zone{position:fixed;left:0;right:0;top:44%;text-align:center;font-size:26px;font-weight:900;letter-spacing:6px;opacity:0;transition:opacity .5s;text-shadow:0 2px 18px rgba(0,0,0,.5);pointer-events:none}
+  #zone small{display:block;font-size:14px;letter-spacing:3px;font-weight:700;opacity:.85;margin-top:6px}
+  .title{font-size:64px;font-weight:900;letter-spacing:10px;text-shadow:0 6px 30px rgba(120,160,255,.55)}
+  .sub{font-size:15px;letter-spacing:4px;opacity:.8;margin-top:6px;font-weight:700}
+  .best{margin-top:22px;font-size:16px;letter-spacing:3px;font-weight:700;opacity:.9}
+  .pulse{margin-top:46px;font-size:20px;font-weight:800;letter-spacing:4px;animation:pulse 1.2s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:.35;transform:scale(.97)}50%{opacity:1;transform:scale(1.03)}}
+  .row{display:flex;gap:12px;margin-top:34px;flex-wrap:wrap;justify-content:center}
+  button{font:inherit;color:#fff;border:0;outline:0;cursor:pointer}
+  .btn{pointer-events:auto;background:rgba(255,255,255,.13);border:1.5px solid rgba(255,255,255,.28);padding:12px 16px;border-radius:16px;font-size:14px;font-weight:800;letter-spacing:1.5px;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+  .btn:active{transform:scale(.96)}
+  .big{font-size:20px;padding:16px 34px;border-radius:20px;background:linear-gradient(135deg,#ffcf4d,#ff7a59);border:0;color:#2a1200;box-shadow:0 8px 28px rgba(255,140,80,.45)}
+  .ghost{background:none;border:0;opacity:.75;font-size:14px;letter-spacing:2px;margin-top:18px;padding:10px}
+  #menuTop{position:fixed;top:calc(env(safe-area-inset-top) + 14px);right:14px;display:flex;gap:10px;pointer-events:auto}
+  .icon{width:44px;height:44px;border-radius:14px;padding:0;font-size:20px;display:flex;align-items:center;justify-content:center}
+  .card{pointer-events:auto;background:rgba(10,14,40,.78);border:1.5px solid rgba(255,255,255,.18);border-radius:26px;padding:26px 22px;width:min(340px,92vw);text-align:center;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+  .card h2{font-size:15px;letter-spacing:4px;opacity:.8;font-weight:800}
+  .card .num{font-size:72px;font-weight:900;letter-spacing:-2px;margin:4px 0}
+  .card .new{color:#ffe066;font-weight:900;letter-spacing:3px;font-size:14px;height:18px}
+  .card .stats{display:flex;justify-content:space-around;margin:14px 0 6px;font-size:12px;letter-spacing:2px;opacity:.85;font-weight:700}
+  .card .stats b{display:block;font-size:22px;letter-spacing:0;margin-top:2px}
+  .card .btn{width:100%;margin-top:10px}
+  #revive .ring{width:118px;height:118px;margin:16px auto 4px;position:relative}
+  #revive svg{transform:rotate(-90deg)}
+  #revive .ring span{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:40px;font-weight:900}
+  #toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 90px);transform:translateX(-50%);background:rgba(0,0,0,.72);padding:10px 18px;border-radius:14px;font-size:13px;font-weight:700;letter-spacing:1px;opacity:0;transition:opacity .25s;pointer-events:none;text-align:center;max-width:86vw}
+  .setrow{display:flex;justify-content:space-between;align-items:center;padding:12px 2px;border-bottom:1px solid rgba(255,255,255,.1);font-weight:700;letter-spacing:1px;font-size:14px}
+  .setrow:last-of-type{border:0}
+  .tog{pointer-events:auto;width:56px;height:32px;border-radius:16px;background:rgba(255,255,255,.2);position:relative;transition:background .2s}
+  .tog::after{content:"";position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:13px;background:#fff;transition:left .2s}
+  .tog.on{background:#4cd97b}.tog.on::after{left:27px}
+  .small{font-size:11px;opacity:.6;margin-top:14px;letter-spacing:1px;line-height:1.5}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="hud" class="layer" hidden>
+  <div id="score">0</div>
+  <div id="combo">PERFECT</div>
+</div>
+<div id="zone"></div>
+
+<div id="menu" class="layer">
+  <div id="menuTop">
+    <button class="btn icon" id="btnBoard" aria-label="Leaderboard">🏆</button>
+    <button class="btn icon" id="btnSettings" aria-label="Settings">⚙︎</button>
+  </div>
+  <div class="title">ASCENT</div>
+  <div class="sub">STACK TO SPACE</div>
+  <div class="best" id="menuBest">BEST 0</div>
+  <div class="pulse">TAP TO PLAY</div>
+  <div class="row">
+    <button class="btn" id="btnNoAds">REMOVE ADS</button>
+    <button class="btn" id="btnMore">MORE GAMES</button>
+  </div>
+</div>
+
+<div id="revive" class="layer" hidden>
+  <div class="card">
+    <h2>SO CLOSE!</h2>
+    <div class="ring">
+      <svg width="118" height="118"><circle cx="59" cy="59" r="52" stroke="rgba(255,255,255,.15)" stroke-width="9" fill="none"/><circle id="reviveArc" cx="59" cy="59" r="52" stroke="#ffcf4d" stroke-width="9" fill="none" stroke-linecap="round" stroke-dasharray="326.7" stroke-dashoffset="0"/></svg>
+      <span id="reviveCount">5</span>
+    </div>
+    <button class="btn big" id="btnRevive">▶ KEEP STACKING</button>
+    <button class="btn ghost" id="btnNoRevive">NO THANKS</button>
+  </div>
+</div>
+
+<div id="over" class="layer" hidden>
+  <div class="card">
+    <h2>FLOORS</h2>
+    <div class="num" id="overScore">0</div>
+    <div class="new" id="overNew"></div>
+    <div class="stats">
+      <div>BEST<b id="overBest">0</b></div>
+      <div>PERFECT<b id="overPerfect">0</b></div>
+      <div>ZONE<b id="overZone">1</b></div>
+    </div>
+    <button class="btn big" id="btnRetry">PLAY AGAIN</button>
+    <div class="row" style="margin-top:6px;flex-wrap:nowrap">
+      <button class="btn" id="btnHome" style="flex:1">MENU</button>
+      <button class="btn" id="btnShare" style="flex:1">SHARE</button>
+    </div>
+  </div>
+</div>
+
+<div id="settings" class="layer" hidden>
+  <div class="card">
+    <h2>SETTINGS</h2>
+    <div style="margin-top:14px;text-align:left">
+      <div class="setrow">SOUND<button class="tog" id="togSound"></button></div>
+      <div class="setrow">VIBRATION<button class="tog" id="togHaptic"></button></div>
+    </div>
+    <button class="btn" id="btnRestore">RESTORE PURCHASES</button>
+    <button class="btn" id="btnPrivacyOpts" hidden>AD PRIVACY CHOICES</button>
+    <button class="btn" id="btnPrivacy">PRIVACY POLICY</button>
+    <button class="btn ghost" id="btnCloseSettings">CLOSE</button>
+    <div class="small" id="purchaseStatus"></div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+'use strict';
+// ---------- Native bridge ----------
+const NATIVE = !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.game);
+function native(type, data = {}) { if (NATIVE) try { window.webkit.messageHandlers.game.postMessage({ type, ...data }); } catch (_) {} }
+const PRIVACY_URL = 'https://theuncubicle-hub.github.io/ascent/privacy.html';
+const MORE_GAMES_URL = 'https://apps.apple.com/app/id6837885256'; // ORBIT: Space Drone
+
+// ---------- Storage ----------
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('ascent.' + k); return v === null ? d : JSON.parse(v); } catch (_) { return d; } },
+  set(k, v) { try { localStorage.setItem('ascent.' + k, JSON.stringify(v)); } catch (_) {} }
+};
+let best = store.get('best', 0), gamesPlayed = store.get('games', 0);
+let soundOn = store.get('sound', true), hapticOn = store.get('haptic', true);
+let adFree = false, rewardReady = false, removeAdsPrice = '';
+let lastInterstitialAt = 0, adShowing = false;
+
+// ---------- Canvas ----------
+const cv = document.getElementById('game'), cx = cv.getContext('2d');
+let W = 0, H = 0, DPR = 1, PW = 0, OX = 0, BH = 0, BASEW = 0;
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 3);
+  W = window.innerWidth; H = window.innerHeight;
+  cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+  cx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  PW = Math.min(W, H * 0.62);              // play column (keeps iPad fair)
+  OX = (W - PW) / 2;
+  BH = Math.round(PW * 0.085);
+  BASEW = PW * 0.62;
+}
+window.addEventListener('resize', resize); resize();
+
+// ---------- Zones ----------
+// Every 25 floors the sky changes and a new twist stacks on top.
+const ZONES = [
+  { name: 'CITY', hint: 'TAP TO DROP', sky: ['#1b2a6b', '#e07a8a'], hue: 200 },
+  { name: 'CLOUDS', hint: 'THE WIND PICKS UP', sky: ['#3a6fd8', '#bfe3ff'], hue: 150 },
+  { name: 'STRATOSPHERE', hint: 'BLOCKS GET SNEAKY', sky: ['#14164a', '#5a3fb0'], hue: 290 },
+  { name: 'ORBIT', hint: 'WELCOME TO SPACE', sky: ['#02030c', '#1a1340'], hue: 40 },
+  { name: 'DEEP SPACE', hint: 'NO ONE GETS HERE', sky: ['#000000', '#2a0a2a'], hue: 330 }
+];
+function zoneOf(floor) { return Math.min(ZONES.length - 1, Math.floor(floor / 25)); }
+
+// ---------- Game state ----------
+let state = 'menu'; // menu | play | dying | revive | over
+let blocks = [], chunks = [], sparks = [], stars = [];
+let mover = null, score = 0, combo = 0, perfects = 0, cam = 0, camTarget = 0, shake = 0, revived = false;
+let lastZone = 0, flash = 0, t0 = 0;
+for (let i = 0; i < 90; i++) stars.push({ x: Math.random(), y: Math.random() * 3000, r: Math.random() * 1.6 + 0.3 });
+
+function blockColor(i) {
+  const z = ZONES[zoneOf(i)];
+  const h = (z.hue + i * 6) % 360;
+  return { top: `hsl(${h},85%,72%)`, side: `hsl(${h},75%,58%)`, dark: `hsl(${h},70%,42%)` };
+}
+function speedFor(floor) { return PW * Math.min(0.62 + floor * 0.016, 1.75); }
+
+function resetRun() {
+  blocks = [{ x: (PW - BASEW) / 2, w: BASEW, i: 0 }];
+  // A few pre-built floors so the first tap already feels like a tower.
+  chunks = []; sparks = [];
+  score = 0; combo = 0; perfects = 0; cam = 0; camTarget = 0; revived = false; lastZone = 0; flash = 0;
+  spawnMover();
+}
+function spawnMover() {
+  const top = blocks[blocks.length - 1];
+  const i = top.i + 1;
+  const fromLeft = i % 2 === 1;
+  const range = PW * 0.5 + top.w * 0.5;
+  mover = { i, w: top.w, x: fromLeft ? -top.w * 0.45 : PW - top.w * 0.55, dir: fromLeft ? 1 : -1,
+            v: speedFor(i), age: 0, center: top.x + top.w / 2, range };
+}
+
+function drop() {
+  if (!mover) return;
+  const top = blocks[blocks.length - 1];
+  const tol = Math.max(3, PW * 0.014);
+  let x = mover.x, w = mover.w;
+  const dx = x - top.x;
+  const y = mover.i;
+  if (Math.abs(dx) <= tol) {
+    // Perfect
+    x = top.x; combo++; perfects++;
+    if (combo >= 3) { // streak rewards: the slab grows back
+      const grow = Math.min(PW * 0.04, BASEW - w);
+      if (grow > 0) { x -= grow / 2; w += grow; x = Math.max(0, Math.min(PW - w, x)); }
+    }
+    blocks.push({ x, w, i: y, glow: 1 });
+    burst(x + w / 2, y, 14 + Math.min(combo, 10) * 2, true);
+    tone(combo); haptic(combo >= 3 ? 'medium' : 'light');
+    showCombo();
+  } else {
+    const left = Math.max(x, top.x), right = Math.min(x + w, top.x + top.w);
+    const overlap = right - left;
+    if (overlap <= 0) { // missed completely
+      chunks.push(makeChunk(x, w, y, mover.dir));
+      mover = null; die(); return;
+    }
+    // Slice the overhang
+    const cutX = dx > 0 ? right : x, cutW = w - overlap;
+    chunks.push(makeChunk(cutX, cutW, y, dx > 0 ? 1 : -1));
+    blocks.push({ x: left, w: overlap, i: y });
+    combo = 0; hideCombo(); thud(); haptic('light');
+  }
+  score = y; document.getElementById('score').textContent = score;
+  camTarget = Math.max(0, (y + 1) * BH - H * 0.42);
+  const z = zoneOf(score);
+  if (z !== lastZone) { lastZone = z; announceZone(z); }
+  spawnMover();
+}
+function makeChunk(x, w, i, dir) {
+  return { x, w, i, y: i * BH, vx: dir * PW * (0.15 + Math.random() * 0.15), vy: 0, rot: 0, vr: dir * (1.5 + Math.random() * 2), c: blockColor(i), life: 3 };
+}
+function burst(x, i, n, gold) {
+  for (let k = 0; k < n; k++) sparks.push({ x, y: i * BH + BH, vx: (Math.random() - 0.5) * PW * 0.9, vy: Math.random() * PW * 0.6 + PW * 0.1, life: 0.6 + Math.random() * 0.4, gold });
+}
+
+// ---------- Flow ----------
+function startGame() {
+  hideAll(); show('hud'); native('bannerVisible', { visible: false });
+  resetRun(); state = 'play'; document.getElementById('score').textContent = '0';
+  announceZone(0); unlockAudio(); startMusic();
+}
+function die() {
+  state = 'dying'; shake = 0.35; crashSound(); haptic('heavy'); hideCombo();
+  setTimeout(() => {
+    if (!revived && rewardReady && score >= 5) openRevive(); else finish();
+  }, 900);
+}
+let reviveTimer = null;
+function openRevive() {
+  state = 'revive'; show('revive');
+  let left = 5.0; const arc = document.getElementById('reviveArc'), cnt = document.getElementById('reviveCount');
+  const tick = () => {
+    if (state !== 'revive' || adShowing) return;
+    left -= 0.05; arc.style.strokeDashoffset = String(326.7 * (1 - Math.max(0, left) / 5));
+    cnt.textContent = Math.max(1, Math.ceil(left));
+    if (left <= 0) { clearInterval(reviveTimer); hide('revive'); finish(); }
+  };
+  arc.style.strokeDashoffset = '0'; cnt.textContent = '5';
+  clearInterval(reviveTimer); reviveTimer = setInterval(tick, 50);
+}
+function doRevive() {
+  revived = true; clearInterval(reviveTimer); hide('revive'); state = 'play';
+  chunks = chunks.slice(-3); spawnMover(); mover.v *= 0.85; combo = 0;
+  toast('KEEP GOING!'); startMusic();
+}
+function finish() {
+  state = 'over'; stopMusic();
+  gamesPlayed++; store.set('games', gamesPlayed);
+  const isNew = score > best; if (isNew) { best = score; store.set('best', best); }
+  if (score > 0) native('submitScore', { score });
+  document.getElementById('overScore').textContent = score;
+  document.getElementById('overBest').textContent = best;
+  document.getElementById('overPerfect').textContent = perfects;
+  document.getElementById('overZone').textContent = zoneOf(score) + 1;
+  document.getElementById('overNew').textContent = isNew && score > 0 ? '★ NEW BEST ★' : '';
+  hide('hud'); show('over');
+  if (gamesPlayed === 3) native('enableReminder');
+  // Interstitial: every 3rd finished run, at most once every 2 minutes, never for Remove Ads buyers.
+  if (NATIVE && !adFree && gamesPlayed % 3 === 0 && Date.now() - lastInterstitialAt > 120000) {
+    lastInterstitialAt = Date.now(); setTimeout(() => native('showInterstitial'), 350);
+  }
+}
+function goMenu() {
+  state = 'menu'; hideAll(); show('menu'); mover = null;
+  document.getElementById('menuBest').textContent = 'BEST ' + best;
+  native('bannerVisible', { visible: !adFree });
+}
+
+// ---------- UI helpers ----------
+const $ = id => document.getElementById(id);
+function show(id) { $(id).hidden = false; }
+function hide(id) { $(id).hidden = true; }
+function hideAll() { ['menu', 'revive', 'over', 'settings', 'hud'].forEach(hide); }
+let toastT = null;
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.style.opacity = 1; clearTimeout(toastT); toastT = setTimeout(() => t.style.opacity = 0, 1800); }
+function showCombo() {
+  const c = $('combo'); c.textContent = combo >= 3 ? `PERFECT ×${combo}` : 'PERFECT'; c.style.opacity = 1;
+}
+function hideCombo() { $('combo').style.opacity = 0; }
+let zoneT = null;
+function announceZone(z) {
+  const el = $('zone'); el.innerHTML = `ZONE ${z + 1} · ${ZONES[z].name}<small>${ZONES[z].hint}</small>`;
+  el.style.opacity = 1; clearTimeout(zoneT); zoneT = setTimeout(() => el.style.opacity = 0, 1600);
+  if (z > 0) { flash = 0.6; burst(PW / 2, score, 30, true); haptic('medium'); chime(); }
+}
+function syncToggles() { $('togSound').classList.toggle('on', soundOn); $('togHaptic').classList.toggle('on', hapticOn); }
+function updateNoAdsButton() {
+  const b = $('btnNoAds'); b.hidden = adFree;
+  b.textContent = removeAdsPrice ? `REMOVE ADS · ${removeAdsPrice}` : 'REMOVE ADS';
+}
+
+// ---------- Input ----------
+function onTap(e) {
+  if (e.target.closest && e.target.closest('button')) return;
+  unlockAudio();
+  if (state === 'menu') { if ($('settings').hidden) startGame(); return; }
+  if (state === 'play') drop();
+}
+document.addEventListener('pointerdown', onTap, { passive: true });
+$('btnRetry').onclick = () => { click(); startGame(); };
+$('btnHome').onclick = () => { click(); goMenu(); };
+$('btnRevive').onclick = () => { click(); clearInterval(reviveTimer); if (NATIVE) native('showRewarded'); else doRevive(); };
+$('btnNoRevive').onclick = () => { click(); clearInterval(reviveTimer); hide('revive'); finish(); };
+$('btnBoard').onclick = () => { click(); if (NATIVE) native('showLeaderboard'); else toast('LEADERBOARD IN THE APP'); };
+$('btnSettings').onclick = () => { click(); syncToggles(); hide('menu'); show('settings'); };
+$('btnCloseSettings').onclick = () => { click(); hide('settings'); show('menu'); };
+$('togSound').onclick = () => { soundOn = !soundOn; store.set('sound', soundOn); syncToggles(); if (!soundOn) stopMusic(); click(); };
+$('togHaptic').onclick = () => { hapticOn = !hapticOn; store.set('haptic', hapticOn); syncToggles(); haptic('light'); };
+$('btnNoAds').onclick = () => { click(); native('purchaseRemoveAds'); };
+$('btnRestore').onclick = () => { click(); native('restorePurchases'); $('purchaseStatus').textContent = 'Checking…'; };
+$('btnPrivacy').onclick = () => { click(); window.location.href = PRIVACY_URL; };
+$('btnPrivacyOpts').onclick = () => { click(); native('privacyOptions'); };
+$('btnMore').onclick = () => { click(); window.location.href = MORE_GAMES_URL; };
+$('btnShare').onclick = () => { click(); native('shareImage', { dataUrl: shareCard(), text: `I stacked ${score} floors in ASCENT. Can you reach space? 🚀` }); };
+
+// ---------- Native events ----------
+window.nativeEvent = function (ev) {
+  switch (ev.type) {
+    case 'entitlement': adFree = !!ev.adFree; updateNoAdsButton(); if (state === 'menu') native('bannerVisible', { visible: !adFree }); break;
+    case 'price': removeAdsPrice = ev.price; updateNoAdsButton(); break;
+    case 'purchaseStatus': $('purchaseStatus').textContent = ev.message || ''; toast(ev.message || ''); break;
+    case 'rewardReady': rewardReady = !!ev.ready; break;
+    case 'rewardEarned': if (state === 'revive') doRevive(); break;
+    case 'rewardMissed': if (state === 'revive') { hide('revive'); finish(); toast('AD CLOSED EARLY'); } break;
+    case 'rewardUnavailable': if (state === 'revive') { hide('revive'); finish(); toast('NO AD AVAILABLE RIGHT NOW'); } break;
+    case 'privacyOptions': $('btnPrivacyOpts').hidden = !ev.required; break;
+    case 'adOpen': adShowing = true; suspendAudio(); break;
+    case 'adClosed': adShowing = false; resumeAudio(); break;
+    case 'audioReset': rebuildAudio(); break;
+    case 'toast': toast(ev.message || ''); break;
+  }
+};
+
+// ---------- Haptics ----------
+function haptic(style) { if (hapticOn) native('haptic', { style }); }
+
+// ---------- Audio (synthesized, no files) ----------
+let ac = null, master = null, musicTimer = null;
+const SCALE = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24, 26, 28, 31];
+function rebuildAudio() { try { if (ac) ac.close(); } catch (_) {} ac = null; master = null; if (state === 'play') { unlockAudio(); startMusic(); } }
+function unlockAudio() {
+  if (!ac) {
+    try { ac = new (window.AudioContext || window.webkitAudioContext)(); master = ac.createGain(); master.gain.value = 0.5; master.connect(ac.destination); } catch (_) { ac = null; }
+  }
+  if (ac && ac.state !== 'running') ac.resume().catch(() => {});
+}
+function suspendAudio() { if (ac) ac.suspend().catch(() => {}); }
+function resumeAudio() { if (ac) ac.resume().catch(() => {}); }
+function note(freq, dur, type = 'sine', vol = 0.3, when = 0) {
+  if (!soundOn || !ac || !master) return;
+  const t = ac.currentTime + when, o = ac.createOscillator(), g = ac.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g); g.connect(master); o.start(t); o.stop(t + dur + 0.02);
+}
+const mtof = m => 440 * Math.pow(2, (m - 69) / 12);
+function tone(c) { const s = SCALE[Math.min(c - 1, SCALE.length - 1)]; note(mtof(72 + s), 0.28, 'triangle', 0.32); if (c >= 3) note(mtof(84 + s), 0.18, 'sine', 0.12, 0.03); }
+function thud() { note(140, 0.12, 'square', 0.12); note(90, 0.16, 'sine', 0.25); }
+function crashSound() { note(220, 0.25, 'sawtooth', 0.15); note(110, 0.45, 'sawtooth', 0.15, 0.08); }
+function chime() { [0, 4, 7, 12].forEach((s, k) => note(mtof(76 + s), 0.35, 'triangle', 0.18, k * 0.07)); }
+function click() { unlockAudio(); note(880, 0.05, 'sine', 0.08); }
+function startMusic() {
+  stopMusic(); if (!soundOn) return;
+  let step = 0; const bass = [45, 45, 52, 50];
+  musicTimer = setInterval(() => {
+    if (!ac || adShowing || state !== 'play') return;
+    const b = bass[Math.floor(step / 8) % 4];
+    if (step % 4 === 0) note(mtof(b), 0.35, 'sine', 0.16);
+    if (step % 2 === 1) note(mtof(b + 24 + [0, 7, 12, 7][(step >> 1) % 4]), 0.08, 'triangle', 0.035);
+    step++;
+  }, 150);
+}
+function stopMusic() { clearInterval(musicTimer); musicTimer = null; }
+window.__audioState = () => ({ state: ac ? ac.state : 'none' });
+
+// ---------- Rendering ----------
+function lerpColor(a, b, t) {
+  const pa = parseInt(a.slice(1), 16), pb = parseInt(b.slice(1), 16);
+  const r = ((pa >> 16) & 255) + (((pb >> 16) & 255) - ((pa >> 16) & 255)) * t;
+  const g = ((pa >> 8) & 255) + (((pb >> 8) & 255) - ((pa >> 8) & 255)) * t;
+  const bl = (pa & 255) + ((pb & 255) - (pa & 255)) * t;
+  return `rgb(${r | 0},${g | 0},${bl | 0})`;
+}
+function drawSky() {
+  const f = (cam / BH) / 25, z = Math.min(ZONES.length - 1, Math.floor(f)), t = Math.min(1, Math.max(0, (f - z - 0.7) / 0.3));
+  const a = ZONES[z], b = ZONES[Math.min(ZONES.length - 1, z + 1)];
+  const g = cx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, lerpColor(a.sky[0], b.sky[0], t)); g.addColorStop(1, lerpColor(a.sky[1], b.sky[1], t));
+  cx.fillStyle = g; cx.fillRect(0, 0, W, H);
+  // stars fade in as you climb
+  const starA = Math.min(1, Math.max(0.12, (f - 1.6) / 1.2));
+  cx.fillStyle = `rgba(255,255,255,${starA})`;
+  for (const s of stars) { const y = (s.y + cam * 0.25) % (H + 20); cx.beginPath(); cx.arc(s.x * W, y, s.r, 0, 6.283); cx.fill(); }
+  // distant skyline in zone 1
+  if (cam < H * 1.5) {
+    cx.fillStyle = 'rgba(10,15,50,0.55)'; const base = H + cam * 0.5;
+    for (let k = 0; k < 14; k++) { const bw = W / 10, bh = 60 + ((k * 73) % 140); cx.fillRect(k * bw * 0.8 - 20, base - bh, bw * 0.7, bh); }
+  }
+}
+function sy(worldY) { return H - (worldY - cam) - H * 0.08; } // world y (up) -> screen y
+function drawBlock(x, i, w, c, glow, yOverride) {
+  const y = sy(yOverride !== undefined ? yOverride : i * BH) - BH, X = OX + x, d = BH * 0.32;
+  // top face
+  cx.fillStyle = c.top; cx.beginPath(); cx.moveTo(X, y); cx.lineTo(X + d, y - d * 0.6); cx.lineTo(X + w + d, y - d * 0.6); cx.lineTo(X + w, y); cx.closePath(); cx.fill();
+  // right face
+  cx.fillStyle = c.dark; cx.beginPath(); cx.moveTo(X + w, y); cx.lineTo(X + w + d, y - d * 0.6); cx.lineTo(X + w + d, y + BH - d * 0.6); cx.lineTo(X + w, y + BH); cx.closePath(); cx.fill();
+  // front face
+  cx.fillStyle = c.side; cx.fillRect(X, y, w, BH);
+  if (glow) { cx.fillStyle = `rgba(255,255,255,${glow * 0.6})`; cx.fillRect(X, y, w, BH); }
+}
+function render(dt) {
+  cx.save();
+  if (shake > 0) cx.translate((Math.random() - 0.5) * 14 * shake, (Math.random() - 0.5) * 14 * shake);
+  drawSky();
+  // ground
+  const gy = sy(0); cx.fillStyle = 'rgba(0,0,0,.35)'; cx.fillRect(0, gy, W, H - gy + 40);
+  // tower (only visible slice)
+  const firstVisible = Math.max(0, Math.floor((cam - BH * 2) / BH));
+  for (let k = firstVisible; k < blocks.length; k++) { const b = blocks[k]; drawBlock(b.x, b.i, b.w, blockColor(b.i), b.glow || 0); }
+  if (mover && state === 'play') drawBlock(mover.x, mover.i, mover.w, blockColor(mover.i), 0);
+  for (const c of chunks) {
+    cx.save(); const y = sy(c.y) - BH / 2; cx.translate(OX + c.x + c.w / 2, y); cx.rotate(c.rot);
+    cx.globalAlpha = Math.max(0, Math.min(1, c.life)); cx.fillStyle = c.c.side; cx.fillRect(-c.w / 2, -BH / 2, c.w, BH); cx.restore();
+  }
+  for (const p of sparks) { cx.globalAlpha = Math.max(0, p.life); cx.fillStyle = p.gold ? '#ffe680' : '#fff'; cx.fillRect(OX + p.x - 2, sy(p.y) - 2, 4, 4); }
+  cx.globalAlpha = 1;
+  if (flash > 0) { cx.fillStyle = `rgba(255,255,255,${flash * 0.5})`; cx.fillRect(0, 0, W, H); }
+  cx.restore();
+}
+
+// ---------- Update loop ----------
+function update(dt) {
+  if (mover && state === 'play') {
+    mover.age += dt;
+    let v = mover.v;
+    const z = zoneOf(mover.i);
+    if (z >= 1) v *= 1 + 0.35 * Math.sin(mover.age * 3.1);                    // wind gusts
+    mover.x += mover.dir * v * dt;
+    const minX = -mover.w * 0.55, maxX = PW - mover.w * 0.45;
+    if (mover.x < minX) { mover.x = minX; mover.dir = 1; }
+    if (mover.x > maxX) { mover.x = maxX; mover.dir = -1; }
+    if (z >= 2 && Math.random() < dt * 0.25 && mover.age > 0.4) mover.dir *= -1;  // sneaky reversals
+  }
+  for (const b of blocks) if (b.glow) b.glow = Math.max(0, b.glow - dt * 3);
+  for (const c of chunks) { c.vy -= PW * 2.2 * dt; c.x += c.vx * dt; c.y += c.vy * dt; c.rot += c.vr * dt; c.life -= dt * 0.7; }
+  chunks = chunks.filter(c => c.life > 0);
+  for (const p of sparks) { p.vy -= PW * 1.6 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt * 1.4; }
+  sparks = sparks.filter(p => p.life > 0);
+  cam += (camTarget - cam) * Math.min(1, dt * 6);
+  shake = Math.max(0, shake - dt); flash = Math.max(0, flash - dt * 1.5);
+  if (state === 'menu') { cam = 0; }
+}
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (!adShowing) { update(dt); render(dt); }
+  requestAnimationFrame(frame);
+}
+
+// Menu backdrop: a little demo tower
+function menuTower() {
+  blocks = [{ x: (PW - BASEW) / 2, w: BASEW, i: 0 }];
+  for (let i = 1; i < 3; i++) { const p = blocks[i - 1], cut = i % 3 === 0 ? PW * 0.03 : 0; blocks.push({ x: p.x + (i % 2 ? cut : 0), w: p.w - cut, i }); }
+}
+
+// Share card
+function shareCard() {
+  const c = document.createElement('canvas'); c.width = 1080; c.height = 1080; const g = c.getContext('2d');
+  const z = ZONES[zoneOf(score)]; const gr = g.createLinearGradient(0, 0, 0, 1080); gr.addColorStop(0, z.sky[0]); gr.addColorStop(1, z.sky[1]);
+  g.fillStyle = gr; g.fillRect(0, 0, 1080, 1080); g.fillStyle = '#fff'; g.textAlign = 'center';
+  g.font = '900 120px -apple-system,Arial'; g.fillText('ASCENT', 540, 250);
+  g.font = '900 300px -apple-system,Arial'; g.fillText(String(score), 540, 640);
+  g.font = '800 60px -apple-system,Arial'; g.fillText(`FLOORS · ZONE ${zoneOf(score) + 1} ${z.name}`, 540, 760);
+  g.font = '700 44px -apple-system,Arial'; g.fillText('Can you stack to space?', 540, 900);
+  return c.toDataURL('image/jpeg', 0.85);
+}
+
+menuTower();
+$('menuBest').textContent = 'BEST ' + best;
+updateNoAdsButton();
+requestAnimationFrame(frame);
+native('ready');
+setTimeout(() => native('bannerVisible', { visible: !adFree }), 400);
+</script>
+</body>
+</html>
