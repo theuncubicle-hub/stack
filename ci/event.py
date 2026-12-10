@@ -28,6 +28,9 @@ if not territories:
     if av:
         ta = call("GET", f"/v2/appAvailabilities/{av['data']['id']}/territoryAvailabilities", limit=200, include="territory")
         territories = [t["relationships"]["territory"]["data"]["id"] for t in ta["data"] if t["attributes"].get("available")]
+if not territories:  # availability not set yet before 1.0: use every territory but China mainland; re-run at submission to match.
+    allt = call("GET", "/v1/territories", limit=200)["data"]
+    territories = [t["id"] for t in allt if t["id"] != "CHN"]
 print("Territories:", len(territories or []))
 if not territories: sys.exit("::error::Could not read the app's territories.")
 
