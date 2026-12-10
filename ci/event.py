@@ -7,7 +7,7 @@ REF = "Stack to Space Challenge 2026"
 SCHEDULE = {"publishStart": "2026-12-18T17:00:00Z", "eventStart": "2026-12-22T15:00:00Z", "eventEnd": "2027-01-21T15:00:00Z"}
 LOC = {"locale": "en-US", "name": "Stack to Space Challenge",
        "shortDescription": "Stack past floor 75 and break into orbit",
-       "longDescription": "One tap, one floor. Over the holiday break, build your tower past the clouds into space and claim a spot on Highest Towers."}
+       "longDescription": "One tap, one floor. Over the holidays, build past the clouds into space and claim a spot on Highest Towers."}
 for k, lim in (("name", 30), ("shortDescription", 50), ("longDescription", 120)):
     assert len(LOC[k]) <= lim, (k, len(LOC[k]))
 token = jwt.encode({"iss": os.environ["ASC_ISSUER_ID"], "iat": int(time.time()), "exp": int(time.time()) + 1200, "aud": "appstoreconnect-v1"},
