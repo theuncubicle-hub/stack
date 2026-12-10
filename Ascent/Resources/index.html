@@ -13,6 +13,8 @@
   .layer .tap{pointer-events:auto}
   #hud{justify-content:flex-start;padding-top:calc(env(safe-area-inset-top) + 34px)}
   #score{font-size:84px;font-weight:800;letter-spacing:-2px;text-shadow:0 4px 24px rgba(0,0,0,.35)}
+  #score.pop{animation:pop .22s ease-out}
+  @keyframes pop{0%{transform:scale(1.18)}100%{transform:scale(1)}}
   #combo{margin-top:4px;font-size:18px;font-weight:800;letter-spacing:3px;color:#ffe066;opacity:0;transition:opacity .2s}
   #zone{position:fixed;left:0;right:0;top:44%;text-align:center;font-size:26px;font-weight:900;letter-spacing:6px;opacity:0;transition:opacity .5s;text-shadow:0 2px 18px rgba(0,0,0,.5);pointer-events:none}
   #zone small{display:block;font-size:14px;letter-spacing:3px;font-weight:700;opacity:.85;margin-top:6px}
@@ -150,7 +152,7 @@ function resize() {
   BH = Math.round(PW * 0.085);
   BASEW = PW * 0.62;
 }
-window.addEventListener('resize', resize); resize();
+window.addEventListener('resize', () => { resize(); buildLayers(); }); resize();
 
 // ---------- Zones ----------
 // Every 25 floors the sky changes and a new twist stacks on top.
@@ -165,7 +167,7 @@ function zoneOf(floor) { return Math.min(ZONES.length - 1, Math.floor(floor / 25
 
 // ---------- Game state ----------
 let state = 'menu'; // menu | play | dying | revive | over
-let blocks = [], chunks = [], sparks = [], stars = [];
+let blocks = [], chunks = [], sparks = [], stars = [], rings = [], clouds = [];
 let mover = null, score = 0, combo = 0, perfects = 0, cam = 0, camTarget = 0, shake = 0, revived = false;
 let lastZone = 0, flash = 0, t0 = 0;
 for (let i = 0; i < 90; i++) stars.push({ x: Math.random(), y: Math.random() * 3000, r: Math.random() * 1.6 + 0.3 });
@@ -173,14 +175,17 @@ for (let i = 0; i < 90; i++) stars.push({ x: Math.random(), y: Math.random() * 3
 function blockColor(i) {
   const z = ZONES[zoneOf(i)];
   const h = (z.hue + i * 6) % 360;
-  return { top: `hsl(${h},85%,72%)`, side: `hsl(${h},75%,58%)`, dark: `hsl(${h},70%,42%)` };
+  return { top: `hsl(${h},90%,76%)`, side: `hsl(${h},72%,60%)`, deep: `hsl(${h},70%,48%)`, dark: `hsl(${h},68%,36%)` };
 }
-function speedFor(floor) { return PW * Math.min(0.62 + floor * 0.016, 1.75); }
+// Gentle start that ramps smoothly: ~0.40 → 0.72 (floor 20) → 0.93 (40) → 1.23 (75) → 1.32 (100) screen-widths/sec.
+function speedFor(floor) { return PW * (0.40 + 0.95 * (1 - Math.exp(-floor / 45))); }
+// The perfect window starts generous and tightens to its final size by ~floor 40.
+function perfectTol(floor) { return Math.max(3, PW * (0.034 - 0.020 * Math.min(1, floor / 40))); }
 
 function resetRun() {
   blocks = [{ x: (PW - BASEW) / 2, w: BASEW, i: 0 }];
   // A few pre-built floors so the first tap already feels like a tower.
-  chunks = []; sparks = [];
+  chunks = []; sparks = []; rings = [];
   score = 0; combo = 0; perfects = 0; cam = 0; camTarget = 0; revived = false; lastZone = 0; flash = 0;
   spawnMover();
 }
@@ -196,18 +201,19 @@ function spawnMover() {
 function drop() {
   if (!mover) return;
   const top = blocks[blocks.length - 1];
-  const tol = Math.max(3, PW * 0.014);
+  const tol = perfectTol(mover.i);
   let x = mover.x, w = mover.w;
   const dx = x - top.x;
   const y = mover.i;
   if (Math.abs(dx) <= tol) {
     // Perfect
     x = top.x; combo++; perfects++;
-    if (combo >= 3) { // streak rewards: the slab grows back
+    if (combo >= (mover.i < 20 ? 2 : 3)) { // streak rewards: the slab grows back (sooner early on)
       const grow = Math.min(PW * 0.04, BASEW - w);
       if (grow > 0) { x -= grow / 2; w += grow; x = Math.max(0, Math.min(PW - w, x)); }
     }
-    blocks.push({ x, w, i: y, glow: 1 });
+    blocks.push({ x, w, i: y, glow: 1, lit: 1 });
+    rings.push({ x, w, i: y, t: 0 });
     burst(x + w / 2, y, 14 + Math.min(combo, 10) * 2, true);
     tone(combo); haptic(combo >= 3 ? 'medium' : 'light');
     showCombo();
@@ -224,7 +230,7 @@ function drop() {
     blocks.push({ x: left, w: overlap, i: y });
     combo = 0; hideCombo(); thud(); haptic('light');
   }
-  score = y; document.getElementById('score').textContent = score;
+  score = y; const sc = document.getElementById('score'); sc.textContent = score; sc.classList.remove('pop'); void sc.offsetWidth; sc.classList.add('pop');
   camTarget = Math.max(0, (y + 1) * BH - H * 0.42);
   const z = zoneOf(score);
   if (z !== lastZone) { lastZone = z; announceZone(z); }
@@ -234,7 +240,7 @@ function makeChunk(x, w, i, dir) {
   return { x, w, i, y: i * BH, vx: dir * PW * (0.15 + Math.random() * 0.15), vy: 0, rot: 0, vr: dir * (1.5 + Math.random() * 2), c: blockColor(i), life: 3 };
 }
 function burst(x, i, n, gold) {
-  for (let k = 0; k < n; k++) sparks.push({ x, y: i * BH + BH, vx: (Math.random() - 0.5) * PW * 0.9, vy: Math.random() * PW * 0.6 + PW * 0.1, life: 0.6 + Math.random() * 0.4, gold });
+  for (let k = 0; k < n; k++) sparks.push({ x, y: i * BH + BH, vx: (Math.random() - 0.5) * PW * 0.9, vy: Math.random() * PW * 0.6 + PW * 0.1, life: 0.6 + Math.random() * 0.4, gold, r: 1.5 + Math.random() * 2.5 });
 }
 
 // ---------- Flow ----------
@@ -405,49 +411,141 @@ function lerpColor(a, b, t) {
   const bl = (pa & 255) + ((pb & 255) - (pa & 255)) * t;
   return `rgb(${r | 0},${g | 0},${bl | 0})`;
 }
-function drawSky() {
+// Pre-rendered layers (rebuilt on resize): two skyline silhouettes and a vignette.
+let farCity = null, nearCity = null, vignette = null;
+function buildLayers() {
+  const mk = (w, h) => { const c = document.createElement('canvas'); c.width = Math.ceil(w * DPR); c.height = Math.ceil(h * DPR); const g = c.getContext('2d'); g.scale(DPR, DPR); return [c, g]; };
+  const city = (h, color, winA, seed) => {
+    const [c, g] = mk(W, h); let x = -10, r = seed;
+    const rnd = () => { r = (r * 9301 + 49297) % 233280; return r / 233280; };
+    while (x < W + 10) {
+      const bw = 26 + rnd() * 46, bh = h * (0.35 + rnd() * 0.6);
+      g.fillStyle = color; g.fillRect(x, h - bh, bw, bh);
+      if (rnd() < 0.3) g.fillRect(x + bw / 2 - 1, h - bh - 14, 2, 14); // antenna
+      for (let wy = h - bh + 8; wy < h - 6; wy += 9) for (let wx = x + 5; wx < x + bw - 6; wx += 8)
+        if (rnd() < winA) { g.fillStyle = `rgba(255,${200 + rnd() * 40 | 0},${120 + rnd() * 60 | 0},${0.5 + rnd() * 0.4})`; g.fillRect(wx, wy, 3, 4); g.fillStyle = color; }
+      x += bw + 2 + rnd() * 6;
+    }
+    return c;
+  };
+  farCity = city(H * 0.34, '#2a2f6b', 0.12, 7);
+  nearCity = city(H * 0.24, '#151838', 0.28, 42);
+  const [v, vg] = mk(W, H);
+  const rg = vg.createRadialGradient(W / 2, H * 0.45, Math.min(W, H) * 0.35, W / 2, H * 0.5, Math.max(W, H) * 0.8);
+  rg.addColorStop(0, 'rgba(0,0,0,0)'); rg.addColorStop(1, 'rgba(0,0,0,0.42)'); vg.fillStyle = rg; vg.fillRect(0, 0, W, H);
+  vignette = v;
+  clouds = [];
+  for (let k = 0; k < 16; k++) clouds.push({ x: Math.random() * 1.4 - 0.2, f: 30 + Math.random() * 34, s: 0.6 + Math.random() * 0.9, v: 0.004 + Math.random() * 0.01 });
+}
+function drawCloud(x, y, s, a) {
+  cx.fillStyle = `rgba(255,255,255,${a})`;
+  const r = 26 * s; cx.beginPath();
+  cx.arc(x, y, r, 0, 6.283); cx.arc(x + r * 0.9, y - r * 0.35, r * 0.85, 0, 6.283); cx.arc(x + r * 1.8, y, r * 0.75, 0, 6.283); cx.arc(x + r * 0.9, y + r * 0.2, r * 0.9, 0, 6.283);
+  cx.fill();
+}
+function drawSky(dt) {
   const f = (cam / BH) / 25, z = Math.min(ZONES.length - 1, Math.floor(f)), t = Math.min(1, Math.max(0, (f - z - 0.7) / 0.3));
   const a = ZONES[z], b = ZONES[Math.min(ZONES.length - 1, z + 1)];
   const g = cx.createLinearGradient(0, 0, 0, H);
   g.addColorStop(0, lerpColor(a.sky[0], b.sky[0], t)); g.addColorStop(1, lerpColor(a.sky[1], b.sky[1], t));
   cx.fillStyle = g; cx.fillRect(0, 0, W, H);
-  // stars fade in as you climb
-  const starA = Math.min(1, Math.max(0.12, (f - 1.6) / 1.2));
-  cx.fillStyle = `rgba(255,255,255,${starA})`;
-  for (const s of stars) { const y = (s.y + cam * 0.25) % (H + 20); cx.beginPath(); cx.arc(s.x * W, y, s.r, 0, 6.283); cx.fill(); }
-  // distant skyline in zone 1
-  if (cam < H * 1.5) {
-    cx.fillStyle = 'rgba(10,15,50,0.55)'; const base = H + cam * 0.5;
-    for (let k = 0; k < 14; k++) { const bw = W / 10, bh = 60 + ((k * 73) % 140); cx.fillRect(k * bw * 0.8 - 20, base - bh, bw * 0.7, bh); }
+  const now = performance.now() / 1000;
+  // stars (twinkle), stronger the higher you go
+  const starA = Math.min(1, Math.max(0.15, (f - 1.6) / 1.2));
+  for (const s of stars) {
+    const y = (s.y + cam * 0.25) % (H + 20), tw = 0.6 + 0.4 * Math.sin(now * 2 + s.x * 40);
+    cx.fillStyle = `rgba(255,255,255,${starA * tw})`; cx.beginPath(); cx.arc(s.x * W, y, s.r, 0, 6.283); cx.fill();
+  }
+  // sunset sun near the horizon in the city
+  if (cam < H * 2) {
+    const sy0 = H * 0.78 + cam * 0.35, sr = PW * 0.22;
+    const sg = cx.createRadialGradient(W * 0.72, sy0, sr * 0.2, W * 0.72, sy0, sr * 2.4);
+    sg.addColorStop(0, 'rgba(255,220,150,0.95)'); sg.addColorStop(0.25, 'rgba(255,170,120,0.45)'); sg.addColorStop(1, 'rgba(255,140,120,0)');
+    cx.fillStyle = sg; cx.fillRect(0, 0, W, H);
+  }
+  // planet rising in orbit / deep space
+  if (f > 2.6) {
+    const p = Math.min(1, (f - 2.6) / 0.8), pr = W * 0.9, py = H + pr * 0.82 - p * pr * 0.18;
+    const pg = cx.createRadialGradient(W * 0.3, py - pr * 0.6, pr * 0.1, W * 0.5, py, pr);
+    pg.addColorStop(0, '#6fc3ff'); pg.addColorStop(0.6, '#1f5fb8'); pg.addColorStop(1, '#0a1a44');
+    cx.globalAlpha = p; cx.fillStyle = pg; cx.beginPath(); cx.arc(W * 0.5, py, pr, 0, 6.283); cx.fill();
+    cx.strokeStyle = 'rgba(140,210,255,0.6)'; cx.lineWidth = 3; cx.stroke(); cx.globalAlpha = 1;
+  }
+  // skyline parallax
+  if (farCity && cam < H * 2.2) {
+    cx.drawImage(farCity, 0, H - farCity.height / DPR + cam * 0.3 - H * 0.06, W, farCity.height / DPR);
+    cx.drawImage(nearCity, 0, H - nearCity.height / DPR + cam * 0.6 - H * 0.03, W, nearCity.height / DPR);
+  }
+  // clouds drifting through the cloud zone
+  for (const c of clouds) {
+    c.x += c.v * dt; if (c.x > 1.3) c.x = -0.4;
+    const y = H * 0.5 - (c.f * BH - cam) * 0.6; // slower than the tower = depth
+    if (y > -80 && y < H + 80) drawCloud(c.x * W, y, c.s * (PW / 390), 0.7);
   }
 }
 function sy(worldY) { return H - (worldY - cam) - H * 0.08; } // world y (up) -> screen y
-function drawBlock(x, i, w, c, glow, yOverride) {
+function drawBlock(x, i, w, c, glow, yOverride, lit) {
   const y = sy(yOverride !== undefined ? yOverride : i * BH) - BH, X = OX + x, d = BH * 0.32;
-  // top face
-  cx.fillStyle = c.top; cx.beginPath(); cx.moveTo(X, y); cx.lineTo(X + d, y - d * 0.6); cx.lineTo(X + w + d, y - d * 0.6); cx.lineTo(X + w, y); cx.closePath(); cx.fill();
   // right face
   cx.fillStyle = c.dark; cx.beginPath(); cx.moveTo(X + w, y); cx.lineTo(X + w + d, y - d * 0.6); cx.lineTo(X + w + d, y + BH - d * 0.6); cx.lineTo(X + w, y + BH); cx.closePath(); cx.fill();
-  // front face
-  cx.fillStyle = c.side; cx.fillRect(X, y, w, BH);
-  if (glow) { cx.fillStyle = `rgba(255,255,255,${glow * 0.6})`; cx.fillRect(X, y, w, BH); }
+  // top face
+  cx.fillStyle = c.top; cx.beginPath(); cx.moveTo(X, y); cx.lineTo(X + d, y - d * 0.6); cx.lineTo(X + w + d, y - d * 0.6); cx.lineTo(X + w, y); cx.closePath(); cx.fill();
+  // front face with a soft vertical gradient
+  const fg = cx.createLinearGradient(0, y, 0, y + BH); fg.addColorStop(0, c.side); fg.addColorStop(1, c.deep);
+  cx.fillStyle = fg; cx.fillRect(X, y, w, BH);
+  // windows: every floor is a lit floor of the skyscraper
+  const ww = BH * 0.2, wh = BH * 0.36, gap = BH * 0.48, wy = y + BH * 0.32;
+  const n = Math.floor((w - gap * 0.6) / gap);
+  if (n > 0) {
+    const start = X + (w - (n - 1) * gap - ww) / 2;
+    for (let k = 0; k < n; k++) {
+      const on = ((i * 7 + k * 13) % 5) < 2 || lit;
+      cx.fillStyle = on ? `rgba(255,240,190,${lit ? 0.95 : 0.75})` : 'rgba(0,0,30,0.28)';
+      cx.fillRect(start + k * gap, wy, ww, wh);
+    }
+  }
+  // crisp highlight on the front-top edge + a dark seam at the bottom
+  cx.fillStyle = 'rgba(255,255,255,0.45)'; cx.fillRect(X, y, w, 1.5);
+  cx.fillStyle = 'rgba(0,0,0,0.18)'; cx.fillRect(X, y + BH - 1.5, w, 1.5);
+  if (glow) { cx.fillStyle = `rgba(255,255,255,${glow * 0.55})`; cx.fillRect(X, y - d * 0.6, w + d, BH + d * 0.6); }
 }
 function render(dt) {
   cx.save();
   if (shake > 0) cx.translate((Math.random() - 0.5) * 14 * shake, (Math.random() - 0.5) * 14 * shake);
-  drawSky();
-  // ground
-  const gy = sy(0); cx.fillStyle = 'rgba(0,0,0,.35)'; cx.fillRect(0, gy, W, H - gy + 40);
+  drawSky(dt);
+  // ground plaza
+  const gy = sy(0);
+  if (gy < H + 10) { const gg = cx.createLinearGradient(0, gy, 0, H); gg.addColorStop(0, '#1a1c3a'); gg.addColorStop(1, '#0a0b1c'); cx.fillStyle = gg; cx.fillRect(0, gy, W, H - gy + 40); }
   // tower (only visible slice)
   const firstVisible = Math.max(0, Math.floor((cam - BH * 2) / BH));
-  for (let k = firstVisible; k < blocks.length; k++) { const b = blocks[k]; drawBlock(b.x, b.i, b.w, blockColor(b.i), b.glow || 0); }
-  if (mover && state === 'play') drawBlock(mover.x, mover.i, mover.w, blockColor(mover.i), 0);
+  for (let k = firstVisible; k < blocks.length; k++) { const b = blocks[k]; drawBlock(b.x, b.i, b.w, blockColor(b.i), b.glow || 0, undefined, (b.lit || 0) > 0.05); }
+  // the moving block's shadow on the tower top helps aiming
+  const top = blocks[blocks.length - 1];
+  if (mover && state === 'play' && top) {
+    const l = Math.max(mover.x, top.x), r = Math.min(mover.x + mover.w, top.x + top.w);
+    if (r > l) { const ty = sy(top.i * BH) - BH, d = BH * 0.32; cx.fillStyle = 'rgba(0,0,0,0.22)';
+      cx.beginPath(); cx.moveTo(OX + l, ty); cx.lineTo(OX + l + d, ty - d * 0.6); cx.lineTo(OX + r + d, ty - d * 0.6); cx.lineTo(OX + r, ty); cx.closePath(); cx.fill(); }
+    drawBlock(mover.x, mover.i, mover.w, blockColor(mover.i), 0);
+  }
+  // perfect rings
+  for (const g of rings) {
+    const y = sy(g.i * BH) - BH, e = g.t * PW * 0.12;
+    cx.strokeStyle = `rgba(255,235,150,${Math.max(0, 1 - g.t * 2)})`; cx.lineWidth = 3;
+    cx.strokeRect(OX + g.x - e, y - e * 0.5, g.w + e * 2, BH + e);
+  }
   for (const c of chunks) {
     cx.save(); const y = sy(c.y) - BH / 2; cx.translate(OX + c.x + c.w / 2, y); cx.rotate(c.rot);
-    cx.globalAlpha = Math.max(0, Math.min(1, c.life)); cx.fillStyle = c.c.side; cx.fillRect(-c.w / 2, -BH / 2, c.w, BH); cx.restore();
+    cx.globalAlpha = Math.max(0, Math.min(1, c.life));
+    const fg = cx.createLinearGradient(0, -BH / 2, 0, BH / 2); fg.addColorStop(0, c.c.side); fg.addColorStop(1, c.c.deep);
+    cx.fillStyle = fg; cx.fillRect(-c.w / 2, -BH / 2, c.w, BH); cx.fillStyle = c.c.top; cx.fillRect(-c.w / 2, -BH / 2, c.w, 3); cx.restore();
   }
-  for (const p of sparks) { cx.globalAlpha = Math.max(0, p.life); cx.fillStyle = p.gold ? '#ffe680' : '#fff'; cx.fillRect(OX + p.x - 2, sy(p.y) - 2, 4, 4); }
-  cx.globalAlpha = 1;
+  cx.globalCompositeOperation = 'lighter';
+  for (const p of sparks) {
+    cx.globalAlpha = Math.max(0, p.life); cx.fillStyle = p.gold ? '#ffd25e' : '#bfe6ff';
+    cx.beginPath(); cx.arc(OX + p.x, sy(p.y), p.r, 0, 6.283); cx.fill();
+  }
+  cx.globalCompositeOperation = 'source-over'; cx.globalAlpha = 1;
+  if (vignette) cx.drawImage(vignette, 0, 0, W, H);
   if (flash > 0) { cx.fillStyle = `rgba(255,255,255,${flash * 0.5})`; cx.fillRect(0, 0, W, H); }
   cx.restore();
 }
@@ -458,14 +556,15 @@ function update(dt) {
     mover.age += dt;
     let v = mover.v;
     const z = zoneOf(mover.i);
-    if (z >= 1) v *= 1 + 0.35 * Math.sin(mover.age * 3.1);                    // wind gusts
+    if (z >= 1) v *= 1 + Math.min(0.32, 0.12 + (mover.i - 25) * 0.006) * Math.sin(mover.age * 2.6); // wind gusts, building up
     mover.x += mover.dir * v * dt;
     const minX = -mover.w * 0.55, maxX = PW - mover.w * 0.45;
     if (mover.x < minX) { mover.x = minX; mover.dir = 1; }
     if (mover.x > maxX) { mover.x = maxX; mover.dir = -1; }
-    if (z >= 2 && Math.random() < dt * 0.25 && mover.age > 0.4) mover.dir *= -1;  // sneaky reversals
+    if (z >= 2 && Math.random() < dt * Math.min(0.28, 0.08 + (mover.i - 50) * 0.006) && mover.age > 0.6) mover.dir *= -1;  // sneaky reversals, rarer at first
   }
-  for (const b of blocks) if (b.glow) b.glow = Math.max(0, b.glow - dt * 3);
+  for (const b of blocks) { if (b.glow) b.glow = Math.max(0, b.glow - dt * 3); if (b.lit) b.lit = Math.max(0, b.lit - dt * 0.8); }
+  for (const g of rings) g.t += dt; rings = rings.filter(g => g.t < 0.5);
   for (const c of chunks) { c.vy -= PW * 2.2 * dt; c.x += c.vx * dt; c.y += c.vy * dt; c.rot += c.vr * dt; c.life -= dt * 0.7; }
   chunks = chunks.filter(c => c.life > 0);
   for (const p of sparks) { p.vy -= PW * 1.6 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt * 1.4; }
@@ -500,6 +599,7 @@ function shareCard() {
 }
 
 menuTower();
+buildLayers();
 $('menuBest').textContent = 'BEST ' + best;
 updateNoAdsButton();
 requestAnimationFrame(frame);
