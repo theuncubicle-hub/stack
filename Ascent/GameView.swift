@@ -23,6 +23,13 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
     private var lastEntitlement: Bool?
     private var servicesStarted = false
     private static let saveKey = "ascentSaveBackup"
+    /// Kept ready so a tap's vibration fires with the tap instead of a beat later.
+    private let impacts: [String: UIImpactFeedbackGenerator] = [
+        "light": UIImpactFeedbackGenerator(style: .light), "medium": UIImpactFeedbackGenerator(style: .medium),
+        "heavy": UIImpactFeedbackGenerator(style: .heavy), "soft": UIImpactFeedbackGenerator(style: .soft),
+        "rigid": UIImpactFeedbackGenerator(style: .rigid)]
+    private let notice = UINotificationFeedbackGenerator()
+    private var playing = false
 
     init(purchases: PurchaseManager) {
         self.purchases = purchases
@@ -33,6 +40,8 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
 
     override var prefersStatusBarHidden: Bool { true }
     override var prefersHomeIndicatorAutoHidden: Bool { true }
+    /// During a run, taps near the bottom edge go to the game instead of waiting on the Home gesture.
+    override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { playing ? .bottom : [] }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -88,6 +97,22 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
             }
             .store(in: &cancellables)
         DailyReminder.refreshIfAllowed()
+        impacts.values.forEach { $0.prepare() }
+        // A call, Control Center or the app switcher mid-run pauses the game.
+        NotificationCenter.default.addObserver(self, selector: #selector(willResignActive),
+                                               name: UIApplication.willResignActiveNotification, object: nil)
+    }
+
+    @objc private func willResignActive() {
+        guard playing, presentedViewController == nil else { return }
+        send(["type": "pause"])
+    }
+
+    /// iOS can end the game's web process to free memory while the app is in the background.
+    /// Reload it, so the player never comes back to a blank screen.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        playing = false
+        webView.reload()
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -154,8 +179,14 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
             if let price = purchases.displayPrice { send(["type": "price", "price": price]) }
         case "haptic":
             let style = data["style"] as? String ?? "light"
-            let feedback: UIImpactFeedbackGenerator.FeedbackStyle = style == "heavy" ? .heavy : style == "medium" ? .medium : .light
-            UIImpactFeedbackGenerator(style: feedback).impactOccurred()
+            if style == "success" {
+                notice.notificationOccurred(.success); notice.prepare()
+            } else if let generator = impacts[style] ?? impacts["light"] {
+                generator.impactOccurred(); generator.prepare()
+            }
+        case "playing":
+            playing = data["on"] as? Bool ?? false
+            setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
         case "purchaseRemoveAds":
             Task { @MainActor in
                 await purchases.purchase()

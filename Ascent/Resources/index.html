@@ -16,7 +16,7 @@
   #score.pop{animation:pop .22s ease-out}
   @keyframes pop{0%{transform:scale(1.18)}100%{transform:scale(1)}}
   #combo{margin-top:4px;font-size:18px;font-weight:800;letter-spacing:3px;color:#ffe066;opacity:0;transition:opacity .2s}
-  #zone{position:fixed;left:0;right:0;top:44%;text-align:center;font-size:26px;font-weight:900;letter-spacing:6px;opacity:0;transition:opacity .5s;text-shadow:0 2px 18px rgba(0,0,0,.5);pointer-events:none}
+  #zone{position:fixed;left:0;right:0;top:calc(env(safe-area-inset-top) + 196px);text-align:center;font-size:22px;font-weight:900;letter-spacing:4px;white-space:nowrap;opacity:0;transition:opacity .5s;text-shadow:0 2px 18px rgba(0,0,0,.5);pointer-events:none}
   #zone small{display:block;font-size:14px;letter-spacing:3px;font-weight:700;opacity:.85;margin-top:6px}
   .title{font-size:64px;font-weight:900;letter-spacing:10px;text-shadow:0 6px 30px rgba(120,160,255,.55)}
   .sub{font-size:15px;letter-spacing:4px;opacity:.8;margin-top:6px;font-weight:700}
@@ -38,6 +38,10 @@
   .card .stats{display:flex;justify-content:space-around;margin:14px 0 6px;font-size:12px;letter-spacing:2px;opacity:.85;font-weight:700}
   .card .stats b{display:block;font-size:22px;letter-spacing:0;margin-top:2px}
   .card .btn{width:100%;margin-top:10px}
+  #over{justify-content:flex-end;padding-bottom:calc(env(safe-area-inset-bottom) + 18px)}
+  #overCard{transition:opacity .35s ease-out,transform .35s cubic-bezier(.2,1.4,.4,1)}
+  #overCard.out{opacity:0;transform:translateY(40px);pointer-events:none}
+  #pause .card{width:min(300px,86vw)}
   #revive .ring{width:118px;height:118px;margin:16px auto 4px;position:relative}
   #revive svg{transform:rotate(-90deg)}
   #revive .ring span{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:40px;font-weight:900}
@@ -87,7 +91,7 @@
 </div>
 
 <div id="over" class="layer" hidden>
-  <div class="card">
+  <div class="card" id="overCard">
     <h2>FLOORS</h2>
     <div class="num" id="overScore">0</div>
     <div class="new" id="overNew"></div>
@@ -119,6 +123,14 @@
   </div>
 </div>
 
+<div id="pause" class="layer" hidden>
+  <div class="card">
+    <h2>PAUSED</h2>
+    <div class="num" id="pauseScore">0</div>
+    <div class="pulse" style="margin-top:8px">TAP TO RESUME</div>
+  </div>
+</div>
+
 <div id="toast"></div>
 
 <script>
@@ -138,12 +150,13 @@ let best = store.get('best', 0), gamesPlayed = store.get('games', 0);
 let soundOn = store.get('sound', true), hapticOn = store.get('haptic', true);
 let adFree = false, rewardReady = false, removeAdsPrice = '';
 let lastInterstitialAt = 0, adShowing = false;
+const REDUCED_MOTION = !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
 
 // ---------- Canvas ----------
 const cv = document.getElementById('game'), cx = cv.getContext('2d');
 let W = 0, H = 0, DPR = 1, PW = 0, OX = 0, BH = 0, BASEW = 0;
 function resize() {
-  DPR = Math.min(window.devicePixelRatio || 1, 3);
+  DPR = Math.min(window.devicePixelRatio || 1, 2); // 2x is sharp for this art; 3x costs ~2x the pixels (battery/heat)
   W = window.innerWidth; H = window.innerHeight;
   cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
   cx.setTransform(DPR, 0, 0, DPR, 0, 0);
@@ -157,7 +170,7 @@ window.addEventListener('resize', () => { resize(); buildLayers(); }); resize();
 // ---------- Zones ----------
 // Every 25 floors the sky changes and a new twist stacks on top.
 const ZONES = [
-  { name: 'CITY', hint: 'TAP TO DROP', sky: ['#1b2a6b', '#e07a8a'], hue: 200 },
+  { name: 'CITY', hint: 'TAP WHEN IT LINES UP', sky: ['#1b2a6b', '#e07a8a'], hue: 200 },
   { name: 'CLOUDS', hint: 'THE WIND PICKS UP', sky: ['#3a6fd8', '#bfe3ff'], hue: 150 },
   { name: 'STRATOSPHERE', hint: 'BLOCKS GET SNEAKY', sky: ['#14164a', '#5a3fb0'], hue: 290 },
   { name: 'ORBIT', hint: 'WELCOME TO SPACE', sky: ['#02030c', '#1a1340'], hue: 40 },
@@ -166,19 +179,26 @@ const ZONES = [
 function zoneOf(floor) { return Math.min(ZONES.length - 1, Math.floor(floor / 25)); }
 
 // ---------- Game state ----------
-let state = 'menu'; // menu | play | dying | revive | over
-let blocks = [], chunks = [], sparks = [], stars = [], rings = [], clouds = [];
+let state = 'menu'; // menu | play | paused | dying | revive | over
+let blocks = [], chunks = [], sparks = [], stars = [], rings = [], clouds = [], streaks = [];
 let mover = null, score = 0, combo = 0, perfects = 0, cam = 0, camTarget = 0, shake = 0, revived = false;
-let lastZone = 0, flash = 0, t0 = 0;
+let lastZone = 0, flash = 0, passedBest = false, runBest = 0;
+// View: zoom/ground move only for the game-over pull-back that shows the whole tower.
+let zoom = 1, zoomTarget = 1, ground = 0, groundTarget = 0, skyCam = 0;
+let wind = 0, windShown = 0; // current wind (+ blows right), smoothed for the streaks
+for (let i = 0; i < 26; i++) streaks.push({ x: Math.random(), y: Math.random(), l: 0.4 + Math.random() * 0.8 });
 for (let i = 0; i < 90; i++) stars.push({ x: Math.random(), y: Math.random() * 3000, r: Math.random() * 1.6 + 0.3 });
 
-function blockColor(i) {
+const colorCache = [];
+function blockColor(i) { return colorCache[i] || (colorCache[i] = makeColor(i)); }
+function makeColor(i) {
   const z = ZONES[zoneOf(i)];
   const h = (z.hue + i * 6) % 360;
   return { top: `hsl(${h},90%,76%)`, side: `hsl(${h},72%,60%)`, deep: `hsl(${h},70%,48%)`, dark: `hsl(${h},68%,36%)` };
 }
-// Gentle start that ramps smoothly: ~0.40 → 0.72 (floor 20) → 0.93 (40) → 1.23 (75) → 1.32 (100) screen-widths/sec.
-function speedFor(floor) { return PW * (0.40 + 0.95 * (1 - Math.exp(-floor / 45))); }
+// Gentle start that ramps smoothly: 0.40 → 0.66 (floor 20) → 0.81 (40) → 0.98 (75) → 1.05 (100) play-widths/sec.
+// Tuned with simulated players so casual players reach the clouds and strong players reach orbit.
+function speedFor(floor) { return PW * (0.40 + 0.75 * (1 - Math.exp(-floor / 50))); }
 // The perfect window starts generous and tightens to its final size by ~floor 40.
 function perfectTol(floor) { return Math.max(3, PW * (0.034 - 0.020 * Math.min(1, floor / 40))); }
 
@@ -187,6 +207,7 @@ function resetRun() {
   // A few pre-built floors so the first tap already feels like a tower.
   chunks = []; sparks = []; rings = [];
   score = 0; combo = 0; perfects = 0; cam = 0; camTarget = 0; revived = false; lastZone = 0; flash = 0;
+  passedBest = false; runBest = best; resetView();
   spawnMover();
 }
 function spawnMover() {
@@ -195,11 +216,24 @@ function spawnMover() {
   const fromLeft = i % 2 === 1;
   const range = PW * 0.5 + top.w * 0.5;
   mover = { i, w: top.w, x: fromLeft ? -top.w * 0.45 : PW - top.w * 0.55, dir: fromLeft ? 1 : -1,
-            v: speedFor(i), age: 0, center: top.x + top.w / 2, range };
+            v: speedFor(i), age: 0, center: top.x + top.w / 2, range, flips: 0, flipAt: 0, warn: 0 };
+  // Zone 2+: steady wind you can see. It speeds the block up going one way and slows it the
+  // other, and only changes direction every few floors, so it can be read and learned.
+  wind = i >= 25 ? windFor(i) : 0;
+  // Zone 3+: some blocks reverse once (twice in Orbit+). Every reversal blinks first.
+  const z = zoneOf(i);
+  if (z >= 2 && Math.random() < Math.min(0.6, 0.25 + (i - 50) * 0.008)) {
+    mover.flips = z >= 3 && Math.random() < 0.3 ? 2 : 1; mover.flipAt = 0.5 + Math.random() * 0.8;
+  }
+}
+function windFor(i) {
+  const amp = Math.min(0.2, 0.07 + (i - 25) * 0.0035);
+  const gust = Math.floor((i - 25) / 5); // direction holds for 5 floors
+  return amp * ((gust * 7 + 3) % 5 < 2 ? -1 : 1) * (0.75 + 0.25 * ((gust * 13) % 4) / 3);
 }
 
 function drop() {
-  if (!mover) return;
+  if (!mover || mover.age < 0.09) return; // a quick double-tap can't throw away the next block
   const top = blocks[blocks.length - 1];
   const tol = perfectTol(mover.i);
   let x = mover.x, w = mover.w;
@@ -212,7 +246,7 @@ function drop() {
       const grow = Math.min(PW * 0.04, BASEW - w);
       if (grow > 0) { x -= grow / 2; w += grow; x = Math.max(0, Math.min(PW - w, x)); }
     }
-    blocks.push({ x, w, i: y, glow: 1, lit: 1 });
+    blocks.push({ x, w, i: y, glow: 1, lit: 1, settle: 1 });
     rings.push({ x, w, i: y, t: 0 });
     burst(x + w / 2, y, 14 + Math.min(combo, 10) * 2, true);
     tone(combo); haptic(combo >= 3 ? 'medium' : 'light');
@@ -227,13 +261,25 @@ function drop() {
     // Slice the overhang
     const cutX = dx > 0 ? right : x, cutW = w - overlap;
     chunks.push(makeChunk(cutX, cutW, y, dx > 0 ? 1 : -1));
-    blocks.push({ x: left, w: overlap, i: y });
-    combo = 0; hideCombo(); thud(); haptic('light');
+    blocks.push({ x: left, w: overlap, i: y, settle: 1 });
+    combo = 0;
+    if (overlap / w >= 0.9) { flashText('GREAT'); thud(0.6); } else { hideCombo(); thud(1); }
+    haptic('soft');
   }
+  if (best > 0 && !passedBest && y > best) { passedBest = true; newBestMoment(); }
   score = y; const sc = document.getElementById('score'); sc.textContent = score; sc.classList.remove('pop'); void sc.offsetWidth; sc.classList.add('pop');
   camTarget = Math.max(0, (y + 1) * BH - H * 0.42);
   const z = zoneOf(score);
-  if (z !== lastZone) { lastZone = z; announceZone(z); }
+  if (z !== lastZone) {
+    lastZone = z; announceZone(z);
+    // Reaching a new zone widens the tower top again (40% of the width you've lost):
+    // a reward for pushing on, and a fresh start for the new twist.
+    const t = blocks[blocks.length - 1];
+    if (z > 0 && t.w < BASEW) {
+      const add = (BASEW - t.w) * 0.4; t.w += add; t.x = Math.max(0, Math.min(PW - t.w, t.x - add / 2));
+      t.glow = 1; t.lit = 1; setTimeout(() => toast('ZONE BONUS · WIDER TOWER'), 700);
+    }
+  }
   spawnMover();
 }
 function makeChunk(x, w, i, dir) {
@@ -245,16 +291,28 @@ function burst(x, i, n, gold) {
 
 // ---------- Flow ----------
 function startGame() {
-  hideAll(); show('hud'); native('bannerVisible', { visible: false });
+  hideAll(); show('hud'); native('bannerVisible', { visible: false }); native('playing', { on: true });
   resetRun(); state = 'play'; document.getElementById('score').textContent = '0';
   announceZone(0); unlockAudio(); startMusic();
 }
+function resetView() { zoom = zoomTarget = 1; ground = groundTarget = H * 0.92; skyCam = 0; }
 function die() {
-  state = 'dying'; shake = 0.35; crashSound(); haptic('heavy'); hideCombo();
+  state = 'dying'; shake = REDUCED_MOTION ? 0 : 0.35; crashSound(); haptic('heavy'); hideCombo(); stopMusic();
   setTimeout(() => {
+    if (state !== 'dying') return;
     if (!revived && rewardReady && score >= 5) openRevive(); else finish();
   }, 900);
 }
+// Pause when the app goes to the background (or a call / Control Center comes up mid-run).
+function pause() {
+  if (state !== 'play') return;
+  state = 'paused'; stopMusic(); $('pauseScore').textContent = score; show('pause');
+}
+function resume() {
+  if (state !== 'paused') return;
+  hide('pause'); state = 'play'; if (mover) mover.age = Math.max(mover.age, 0.09); unlockAudio(); startMusic();
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
 let reviveTimer = null;
 function openRevive() {
   state = 'revive'; show('revive');
@@ -283,15 +341,30 @@ function finish() {
   document.getElementById('overPerfect').textContent = perfects;
   document.getElementById('overZone').textContent = zoneOf(score) + 1;
   document.getElementById('overNew').textContent = isNew && score > 0 ? '★ NEW BEST ★' : '';
-  hide('hud'); show('over');
-  if (gamesPlayed === 3) native('enableReminder');
+  hide('hud'); native('playing', { on: false });
+  revealTower();
+  // Asked on the 4th run, never on a run that also shows an interstitial (3, 6, 9…).
+  if (gamesPlayed === 4) native('enableReminder');
   // Interstitial: every 3rd finished run, at most once every 2 minutes, never for Remove Ads buyers.
   if (NATIVE && !adFree && gamesPlayed % 3 === 0 && Date.now() - lastInterstitialAt > 120000) {
     lastInterstitialAt = Date.now(); setTimeout(() => native('showInterstitial'), 350);
   }
 }
+// Game over: the camera pulls back to show the whole tower, then the card slides in.
+let revealT = null;
+function revealTower() {
+  const card = $('overCard'); card.classList.add('out'); show('over');
+  const cardTop = card.getBoundingClientRect().top;
+  const topRoom = H * 0.07 + 40;                       // under the notch / Dynamic Island
+  groundTarget = Math.max(topRoom + BH * 3, cardTop - 26);
+  const towerH = (blocks.length + 0.6) * BH;
+  zoomTarget = Math.min(1, (groundTarget - topRoom) / towerH);
+  skyCam = cam; camTarget = 0;
+  clearTimeout(revealT); revealT = setTimeout(showOverCard, REDUCED_MOTION ? 0 : 1000);
+}
+function showOverCard() { clearTimeout(revealT); $('overCard').classList.remove('out'); }
 function goMenu() {
-  state = 'menu'; hideAll(); show('menu'); mover = null;
+  state = 'menu'; hideAll(); show('menu'); mover = null; resetView();
   document.getElementById('menuBest').textContent = 'BEST ' + best;
   native('bannerVisible', { visible: !adFree });
 }
@@ -300,18 +373,22 @@ function goMenu() {
 const $ = id => document.getElementById(id);
 function show(id) { $(id).hidden = false; }
 function hide(id) { $(id).hidden = true; }
-function hideAll() { ['menu', 'revive', 'over', 'settings', 'hud'].forEach(hide); }
+function hideAll() { ['menu', 'revive', 'over', 'settings', 'hud', 'pause'].forEach(hide); }
 let toastT = null;
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.style.opacity = 1; clearTimeout(toastT); toastT = setTimeout(() => t.style.opacity = 0, 1800); }
-function showCombo() {
-  const c = $('combo'); c.textContent = combo >= 3 ? `PERFECT ×${combo}` : 'PERFECT'; c.style.opacity = 1;
-}
+let comboT = null;
+function flashText(txt) { const c = $('combo'); c.textContent = txt; c.style.opacity = 1; clearTimeout(comboT); comboT = setTimeout(hideCombo, 900); }
+function showCombo() { flashText(combo >= 3 ? `PERFECT ×${combo}` : 'PERFECT'); }
 function hideCombo() { $('combo').style.opacity = 0; }
+function newBestMoment() {
+  toast('★ NEW BEST! ★'); haptic('success'); chime();
+  burst(blocks[blocks.length - 1].x + blocks[blocks.length - 1].w / 2, score + 1, 24, true);
+}
 let zoneT = null;
 function announceZone(z) {
   const el = $('zone'); el.innerHTML = `ZONE ${z + 1} · ${ZONES[z].name}<small>${ZONES[z].hint}</small>`;
   el.style.opacity = 1; clearTimeout(zoneT); zoneT = setTimeout(() => el.style.opacity = 0, 1600);
-  if (z > 0) { flash = 0.6; burst(PW / 2, score, 30, true); haptic('medium'); chime(); }
+  if (z > 0) { flash = REDUCED_MOTION ? 0.15 : 0.6; burst(PW / 2, score, 30, true); haptic('medium'); chime(); }
 }
 function syncToggles() { $('togSound').classList.toggle('on', soundOn); $('togHaptic').classList.toggle('on', hapticOn); }
 function updateNoAdsButton() {
@@ -324,6 +401,8 @@ function onTap(e) {
   if (e.target.closest && e.target.closest('button')) return;
   unlockAudio();
   if (state === 'menu') { if ($('settings').hidden) startGame(); return; }
+  if (state === 'paused') { resume(); return; }
+  if (state === 'over') { showOverCard(); return; }   // tap skips the tower reveal
   if (state === 'play') drop();
 }
 document.addEventListener('pointerdown', onTap, { passive: true });
@@ -358,6 +437,7 @@ window.nativeEvent = function (ev) {
     case 'adClosed': adShowing = false; resumeAudio(); break;
     case 'audioReset': rebuildAudio(); break;
     case 'toast': toast(ev.message || ''); break;
+    case 'pause': pause(); break;
   }
 };
 
@@ -376,29 +456,40 @@ function unlockAudio() {
 }
 function suspendAudio() { if (ac) ac.suspend().catch(() => {}); }
 function resumeAudio() { if (ac) ac.resume().catch(() => {}); }
-function note(freq, dur, type = 'sine', vol = 0.3, when = 0) {
+function note(freq, dur, type = 'sine', vol = 0.3, when = 0) { if (ac) noteAt(ac.currentTime + when, freq, dur, type, vol); }
+function noteAt(t, freq, dur, type, vol) {
   if (!soundOn || !ac || !master) return;
-  const t = ac.currentTime + when, o = ac.createOscillator(), g = ac.createGain();
+  const o = ac.createOscillator(), g = ac.createGain();
   o.type = type; o.frequency.setValueAtTime(freq, t);
   g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
   o.connect(g); g.connect(master); o.start(t); o.stop(t + dur + 0.02);
 }
 const mtof = m => 440 * Math.pow(2, (m - 69) / 12);
 function tone(c) { const s = SCALE[Math.min(c - 1, SCALE.length - 1)]; note(mtof(72 + s), 0.28, 'triangle', 0.32); if (c >= 3) note(mtof(84 + s), 0.18, 'sine', 0.12, 0.03); }
-function thud() { note(140, 0.12, 'square', 0.12); note(90, 0.16, 'sine', 0.25); }
+function thud(k = 1) { note(140, 0.12, 'square', 0.12 * k); note(90, 0.16, 'sine', 0.25 * k); }
 function crashSound() { note(220, 0.25, 'sawtooth', 0.15); note(110, 0.45, 'sawtooth', 0.15, 0.08); }
+function blip() { note(1320, 0.06, 'square', 0.05); }
 function chime() { [0, 4, 7, 12].forEach((s, k) => note(mtof(76 + s), 0.35, 'triangle', 0.18, k * 0.07)); }
 function click() { unlockAudio(); note(880, 0.05, 'sine', 0.08); }
+// Music is scheduled on the audio clock a little ahead of time, so the beat stays steady
+// even when the screen is busy. A new layer joins in each zone.
 function startMusic() {
-  stopMusic(); if (!soundOn) return;
-  let step = 0; const bass = [45, 45, 52, 50];
+  stopMusic(); if (!soundOn || !ac) return;
+  let step = 0, next = ac.currentTime + 0.08; const bass = [45, 45, 52, 50];
   musicTimer = setInterval(() => {
-    if (!ac || adShowing || state !== 'play') return;
-    const b = bass[Math.floor(step / 8) % 4];
-    if (step % 4 === 0) note(mtof(b), 0.35, 'sine', 0.16);
-    if (step % 2 === 1) note(mtof(b + 24 + [0, 7, 12, 7][(step >> 1) % 4]), 0.08, 'triangle', 0.035);
-    step++;
-  }, 150);
+    if (!ac || adShowing || state !== 'play') { if (ac) next = ac.currentTime + 0.08; return; }
+    const z = zoneOf(score), stepLen = 0.15 - Math.min(z, 3) * 0.006;
+    if (next < ac.currentTime) next = ac.currentTime + 0.02;
+    while (next < ac.currentTime + 0.2) {
+      const b = bass[Math.floor(step / 8) % 4];
+      if (step % 4 === 0) noteAt(next, mtof(b), 0.35, 'sine', 0.16);
+      if (step % 2 === 1) noteAt(next, mtof(b + 24 + [0, 7, 12, 7][(step >> 1) % 4]), 0.08, 'triangle', 0.035);
+      if (z >= 1 && step % 8 === 6) noteAt(next, mtof(b + 31), 0.22, 'sine', 0.03);
+      if (z >= 2 && step % 2 === 0) noteAt(next, 6000, 0.03, 'square', 0.006);
+      if (z >= 3 && step % 16 === 0) { noteAt(next, mtof(b + 12), 1.9, 'sine', 0.035); noteAt(next, mtof(b + 19), 1.9, 'sine', 0.025); }
+      next += stepLen; step++;
+    }
+  }, 50);
 }
 function stopMusic() { clearInterval(musicTimer); musicTimer = null; }
 window.__audioState = () => ({ state: ac ? ac.state : 'none' });
@@ -444,7 +535,7 @@ function drawCloud(x, y, s, a) {
   cx.fill();
 }
 function drawSky(dt) {
-  const f = (cam / BH) / 25, z = Math.min(ZONES.length - 1, Math.floor(f)), t = Math.min(1, Math.max(0, (f - z - 0.7) / 0.3));
+  const cam = skyCam, f = (cam / BH) / 25, z = Math.min(ZONES.length - 1, Math.floor(f)), t = Math.min(1, Math.max(0, (f - z - 0.7) / 0.3));
   const a = ZONES[z], b = ZONES[Math.min(ZONES.length - 1, z + 1)];
   const g = cx.createLinearGradient(0, 0, 0, H);
   g.addColorStop(0, lerpColor(a.sky[0], b.sky[0], t)); g.addColorStop(1, lerpColor(a.sky[1], b.sky[1], t));
@@ -479,7 +570,7 @@ function drawSky(dt) {
   // clouds drifting through the cloud zone
   for (const c of clouds) {
     c.x += c.v * dt; if (c.x > 1.3) c.x = -0.4;
-    const y = H * 0.5 - (c.f * BH - cam) * 0.6; // slower than the tower = depth
+    const y = H * 0.5 - (c.f * BH - cam) * 0.6; // slower than the tower = depth (cam = sky camera here)
     if (y > -80 && y < H + 80) drawCloud(c.x * W, y, c.s * (PW / 390), 0.7);
   }
 }
@@ -513,19 +604,47 @@ function render(dt) {
   cx.save();
   if (shake > 0) cx.translate((Math.random() - 0.5) * 14 * shake, (Math.random() - 0.5) * 14 * shake);
   drawSky(dt);
+  // wind streaks show which way the wind blows and how hard
+  const wa = Math.min(1, Math.abs(windShown) / 0.2);
+  if (wa > 0.02) {
+    cx.strokeStyle = `rgba(255,255,255,${0.4 * wa})`; cx.lineWidth = 2; cx.beginPath();
+    for (const k of streaks) { const x = k.x * W, y = k.y * H, len = (30 + 50 * k.l) * wa * Math.sign(windShown); cx.moveTo(x, y); cx.lineTo(x - len, y); }
+    cx.stroke();
+  }
+  // The tower layer can zoom out around the ground (game-over reveal).
+  const zoomed = Math.abs(zoom - 1) > 0.001 || Math.abs(ground - H * 0.92) > 0.5;
+  if (zoomed) { cx.save(); cx.translate(W / 2, ground); cx.scale(zoom, zoom); cx.translate(-W / 2, -H * 0.92); }
   // ground plaza
   const gy = sy(0);
-  if (gy < H + 10) { const gg = cx.createLinearGradient(0, gy, 0, H); gg.addColorStop(0, '#1a1c3a'); gg.addColorStop(1, '#0a0b1c'); cx.fillStyle = gg; cx.fillRect(0, gy, W, H - gy + 40); }
+  if (gy < H / Math.min(1, zoom) + 10) { const gg = cx.createLinearGradient(0, gy, 0, gy + H * 0.12); gg.addColorStop(0, '#1a1c3a'); gg.addColorStop(1, '#0a0b1c'); cx.fillStyle = gg; const gw = W / Math.min(1, zoom); cx.fillRect(W / 2 - gw / 2 - 20, gy, gw + 40, H / Math.min(1, zoom) + 40); }
   // tower (only visible slice)
-  const firstVisible = Math.max(0, Math.floor((cam - BH * 2) / BH));
-  for (let k = firstVisible; k < blocks.length; k++) { const b = blocks[k]; drawBlock(b.x, b.i, b.w, blockColor(b.i), b.glow || 0, undefined, (b.lit || 0) > 0.05); }
-  // the moving block's shadow on the tower top helps aiming
+  const firstVisible = zoomed ? 0 : Math.max(0, Math.floor((cam - BH * 2) / BH));
+  for (let k = firstVisible; k < blocks.length; k++) { const b = blocks[k]; drawBlock(b.x, b.i, b.w, blockColor(b.i), b.glow || 0, b.settle ? (b.i + b.settle * 0.25) * BH : undefined, (b.lit || 0) > 0.05); }
   const top = blocks[blocks.length - 1];
+  const live = state === 'play' || state === 'dying' || state === 'revive' || state === 'paused';
+  // your best height, as a line to beat
+  if (live && runBest > 0 && !passedBest) {
+    const ly = sy((runBest + 1) * BH) - BH * 0.6 * 0.32;
+    if (ly > -20 && ly < H + 20) {
+      cx.setLineDash([8, 7]); cx.strokeStyle = 'rgba(255,224,102,0.8)'; cx.lineWidth = 2;
+      cx.beginPath(); cx.moveTo(OX - 6, ly); cx.lineTo(OX + PW + 6, ly); cx.stroke(); cx.setLineDash([]);
+      cx.fillStyle = 'rgba(255,224,102,0.95)'; cx.font = '800 12px -apple-system,Arial'; cx.textAlign = 'right';
+      cx.fillText(`BEST ${runBest}`, OX + PW, ly - 6); cx.textAlign = 'left';
+    }
+  }
+  // the moving block's shadow on the tower top helps aiming
   if (mover && state === 'play' && top) {
     const l = Math.max(mover.x, top.x), r = Math.min(mover.x + mover.w, top.x + top.w);
     if (r > l) { const ty = sy(top.i * BH) - BH, d = BH * 0.32; cx.fillStyle = 'rgba(0,0,0,0.22)';
       cx.beginPath(); cx.moveTo(OX + l, ty); cx.lineTo(OX + l + d, ty - d * 0.6); cx.lineTo(OX + r + d, ty - d * 0.6); cx.lineTo(OX + r, ty); cx.closePath(); cx.fill(); }
-    drawBlock(mover.x, mover.i, mover.w, blockColor(mover.i), 0);
+    const warnGlow = mover.warn ? 0.35 + 0.35 * Math.sin(performance.now() / 22) : 0; // about to reverse
+    drawBlock(mover.x, mover.i, mover.w, blockColor(mover.i), warnGlow);
+    // first games: a pulsing outline, drawn on top, shows exactly where to drop
+    if (gamesPlayed < 2 && mover.i <= 4) {
+      const gy2 = sy(mover.i * BH) - BH, a = 0.6 + 0.4 * Math.sin(performance.now() / 160);
+      cx.setLineDash([7, 5]); cx.strokeStyle = `rgba(255,236,150,${a})`; cx.lineWidth = 3;
+      cx.strokeRect(OX + top.x, gy2, top.w, BH); cx.setLineDash([]);
+    }
   }
   // perfect rings
   for (const g of rings) {
@@ -545,25 +664,33 @@ function render(dt) {
     cx.beginPath(); cx.arc(OX + p.x, sy(p.y), p.r, 0, 6.283); cx.fill();
   }
   cx.globalCompositeOperation = 'source-over'; cx.globalAlpha = 1;
+  if (zoomed) cx.restore();
   if (vignette) cx.drawImage(vignette, 0, 0, W, H);
   if (flash > 0) { cx.fillStyle = `rgba(255,255,255,${flash * 0.5})`; cx.fillRect(0, 0, W, H); }
   cx.restore();
 }
 
 // ---------- Update loop ----------
+const WARN = 0.26; // a reversal blinks this long before it happens
 function update(dt) {
   if (mover && state === 'play') {
     mover.age += dt;
-    let v = mover.v;
-    const z = zoneOf(mover.i);
-    if (z >= 1) v *= 1 + Math.min(0.32, 0.12 + (mover.i - 25) * 0.006) * Math.sin(mover.age * 2.6); // wind gusts, building up
+    const v = mover.v * (1 + wind * mover.dir);
     mover.x += mover.dir * v * dt;
     const minX = -mover.w * 0.55, maxX = PW - mover.w * 0.45;
     if (mover.x < minX) { mover.x = minX; mover.dir = 1; }
     if (mover.x > maxX) { mover.x = maxX; mover.dir = -1; }
-    if (z >= 2 && Math.random() < dt * Math.min(0.28, 0.08 + (mover.i - 50) * 0.006) && mover.age > 0.6) mover.dir *= -1;  // sneaky reversals, rarer at first
+    if (mover.flips > 0) {
+      mover.warn = mover.age >= mover.flipAt - WARN ? 1 : 0;
+      if (mover.age >= mover.flipAt) { mover.dir *= -1; mover.flips--; mover.warn = 0; mover.flipAt = mover.age + 0.7 + Math.random() * 0.5; blip(); }
+    }
   }
-  for (const b of blocks) { if (b.glow) b.glow = Math.max(0, b.glow - dt * 3); if (b.lit) b.lit = Math.max(0, b.lit - dt * 0.8); }
+  windShown += (wind - windShown) * Math.min(1, dt * 3);
+  for (const k of streaks) { k.x += windShown * dt * (2.2 + k.l); if (k.x > 1.2) k.x -= 1.4; if (k.x < -0.2) k.x += 1.4; }
+  if (state === 'over' || state === 'menu') wind = 0;
+  zoom += (zoomTarget - zoom) * Math.min(1, dt * 4); ground += (groundTarget - ground) * Math.min(1, dt * 4);
+  if (state === 'play' || state === 'dying' || state === 'revive' || state === 'paused') skyCam = cam;
+  for (const b of blocks) { if (b.glow) b.glow = Math.max(0, b.glow - dt * 3); if (b.lit) b.lit = Math.max(0, b.lit - dt * 0.8); if (b.settle) b.settle = Math.max(0, b.settle - dt * 7); }
   for (const g of rings) g.t += dt; rings = rings.filter(g => g.t < 0.5);
   for (const c of chunks) { c.vy -= PW * 2.2 * dt; c.x += c.vx * dt; c.y += c.vy * dt; c.rot += c.vr * dt; c.life -= dt * 0.7; }
   chunks = chunks.filter(c => c.life > 0);
@@ -576,7 +703,7 @@ function update(dt) {
 let last = performance.now();
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
-  if (!adShowing) { update(dt); render(dt); }
+  if (!adShowing && state !== 'paused') { update(dt); render(dt); }
   requestAnimationFrame(frame);
 }
 
@@ -586,16 +713,29 @@ function menuTower() {
   for (let i = 1; i < 3; i++) { const p = blocks[i - 1], cut = i % 3 === 0 ? PW * 0.03 : 0; blocks.push({ x: p.x + (i % 2 ? cut : 0), w: p.w - cut, i }); }
 }
 
-// Share card
+// Share card: the player's real tower under their score.
 function shareCard() {
-  const c = document.createElement('canvas'); c.width = 1080; c.height = 1080; const g = c.getContext('2d');
-  const z = ZONES[zoneOf(score)]; const gr = g.createLinearGradient(0, 0, 0, 1080); gr.addColorStop(0, z.sky[0]); gr.addColorStop(1, z.sky[1]);
-  g.fillStyle = gr; g.fillRect(0, 0, 1080, 1080); g.fillStyle = '#fff'; g.textAlign = 'center';
-  g.font = '900 120px -apple-system,Arial'; g.fillText('ASCENT', 540, 250);
-  g.font = '900 300px -apple-system,Arial'; g.fillText(String(score), 540, 640);
-  g.font = '800 60px -apple-system,Arial'; g.fillText(`FLOORS · ZONE ${zoneOf(score) + 1} ${z.name}`, 540, 760);
-  g.font = '700 44px -apple-system,Arial'; g.fillText('Can you stack to space?', 540, 900);
-  return c.toDataURL('image/jpeg', 0.85);
+  const S = 1080, c = document.createElement('canvas'); c.width = S; c.height = S; const g = c.getContext('2d');
+  const z = ZONES[zoneOf(score)]; const gr = g.createLinearGradient(0, 0, 0, S); gr.addColorStop(0, z.sky[0]); gr.addColorStop(1, z.sky[1]);
+  g.fillStyle = gr; g.fillRect(0, 0, S, S);
+  // tower, fitted into the lower part of the card
+  const n = blocks.length, baseY = S - 70, room = 560;
+  // Tall towers keep a chunky width on the card (stretched sideways) so they read as a building.
+  const ky = Math.min(1080 * 0.7 / PW, room / ((n + 0.5) * BH)), k = Math.max(ky, Math.min(1080 * 0.55 / PW, ky * 4));
+  const bh = BH * ky, d = Math.min(bh, 14) * 0.9, left = (S - PW * k) / 2;
+  g.fillStyle = 'rgba(0,0,0,0.25)'; g.fillRect(0, baseY, S, S - baseY);
+  for (const b of blocks) {
+    const col = blockColor(b.i), x = left + b.x * k, w = b.w * k, y = baseY - (b.i + 1) * bh;
+    g.fillStyle = col.dark; g.beginPath(); g.moveTo(x + w, y); g.lineTo(x + w + d, y - d * 0.6); g.lineTo(x + w + d, y + bh - d * 0.6); g.lineTo(x + w, y + bh); g.fill();
+    g.fillStyle = col.top; g.beginPath(); g.moveTo(x, y); g.lineTo(x + d, y - d * 0.6); g.lineTo(x + w + d, y - d * 0.6); g.lineTo(x + w, y); g.fill();
+    g.fillStyle = col.side; g.fillRect(x, y, w, bh + 0.5);
+  }
+  g.fillStyle = '#fff'; g.textAlign = 'center'; g.shadowColor = 'rgba(0,0,0,0.35)'; g.shadowBlur = 24;
+  g.font = '900 64px -apple-system,Arial'; g.fillText('A S C E N T', S / 2, 110);
+  g.font = '900 210px -apple-system,Arial'; g.fillText(String(score), S / 2, 310);
+  g.font = '800 44px -apple-system,Arial'; g.fillText(`FLOORS · ZONE ${zoneOf(score) + 1} ${z.name}`, S / 2, 380);
+  g.font = '700 38px -apple-system,Arial'; g.fillText('Can you stack to space?', S / 2, 440);
+  return c.toDataURL('image/jpeg', 0.88);
 }
 
 menuTower();
