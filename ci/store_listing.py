@@ -111,6 +111,7 @@ if step("age"):
             new[k] = False
         elif isinstance(v, str) or v is None:
             new[k] = "NONE"
+    if "ageRatingOverrideV2" in new: new.pop("ageRatingOverride", None)
     for _ in range(8):
         r = S.patch(API + f"/v1/ageRatingDeclarations/{ad['id']}", json={"data": {"type": "ageRatingDeclarations", "id": ad["id"], "attributes": new}}, timeout=60)
         if r.status_code < 400: print("  age rating set (no objectionable content; ads: yes)"); break
