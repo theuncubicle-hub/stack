@@ -254,12 +254,13 @@ if "submit" in ONLY and not problems:
     sub = next((x for x in subs if x["attributes"]["state"] in ("READY_FOR_REVIEW", "UNRESOLVED_ISSUES")), None) or \
         call("POST", "/v1/reviewSubmissions", {"data": {"type": "reviewSubmissions", "attributes": {"platform": "IOS"},
              "relationships": {"app": {"data": {"type": "apps", "id": app_id}}}}})["data"]
-    items = call("GET", f"/v1/reviewSubmissions/{sub['id']}/items")["data"]
-    if not any(i["relationships"].get("appStoreVersion", {}).get("data") for i in items):
+    items = call("GET", f"/v1/reviewSubmissions/{sub['id']}/items", include="appStoreVersion,appEvent")["data"]
+    print("  draft items:", len(items))
+    if not any(i.get("relationships", {}).get("appStoreVersion", {}).get("data") for i in items):
         call("POST", "/v1/reviewSubmissionItems", {"data": {"type": "reviewSubmissionItems", "relationships": {
              "reviewSubmission": {"data": {"type": "reviewSubmissions", "id": sub["id"]}},
              "appStoreVersion": {"data": {"type": "appStoreVersions", "id": ver["id"]}}}}})
-    if ev and not any(i["relationships"].get("appEvent", {}).get("data") for i in items):
+    if ev and not any(i.get("relationships", {}).get("appEvent", {}).get("data") for i in items):
         call("POST", "/v1/reviewSubmissionItems", {"data": {"type": "reviewSubmissionItems", "relationships": {
              "reviewSubmission": {"data": {"type": "reviewSubmissions", "id": sub["id"]}},
              "appEvent": {"data": {"type": "appEvents", "id": ev["id"]}}}}})
