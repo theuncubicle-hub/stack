@@ -1,0 +1,19 @@
+# ASCENT App Store listing (ci/store_listing.py). Steps: blank = all setup;
+# or any of: status info age price text review media iap build nominate submit
+name: Store listing
+on:
+  workflow_dispatch:
+    inputs:
+      steps: {description: "Steps (blank = all setup)", default: ""}
+jobs:
+  listing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install pyjwt cryptography requests
+      - env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: python3 ci/store_listing.py ${{ inputs.steps }}
