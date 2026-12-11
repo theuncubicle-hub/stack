@@ -3,6 +3,7 @@ import WebKit
 import UIKit
 import Combine
 import UserNotifications
+import StoreKit
 
 /// Hosts the ASCENT game (bundled HTML) and connects it to native ads,
 /// purchases, Game Center, sharing and on-device save backup.
@@ -23,6 +24,8 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
     private var lastEntitlement: Bool?
     private var servicesStarted = false
     private static let saveKey = "ascentSaveBackup"
+    /// TestFlight installs carry a sandbox receipt; App Store installs don't.
+    private static let isTestBuild = Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt"
     /// Kept ready so a tap's vibration fires with the tap instead of a beat later.
     private let impacts: [String: UIImpactFeedbackGenerator] = [
         "light": UIImpactFeedbackGenerator(style: .light), "medium": UIImpactFeedbackGenerator(style: .medium),
@@ -53,6 +56,17 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
         controller.addUserScript(WKUserScript(source: Self.saveScript(),
                                               injectionTime: .atDocumentStart,
                                               forMainFrameOnly: true))
+        // TestFlight builds get the hidden test tools (zone shortcuts). App Store builds never do.
+        if Self.isTestBuild {
+            controller.addUserScript(WKUserScript(source: "window.ASCENT_TESTFLIGHT = true;",
+                                                  injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
+        Task { @MainActor [weak self] in
+            guard !Self.isTestBuild, case .verified(let t)? = try? await AppTransaction.shared,
+                  t.environment == .sandbox || t.environment == .xcode else { return }
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            self?.send(["type": "testTools"])
+        }
         let config = WKWebViewConfiguration()
         config.userContentController = controller
         config.defaultWebpagePreferences.allowsContentJavaScript = true

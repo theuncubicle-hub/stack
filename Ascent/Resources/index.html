@@ -128,6 +128,11 @@
     <button class="btn" id="btnRestore">RESTORE PURCHASES</button>
     <button class="btn" id="btnPrivacyOpts" hidden>AD PRIVACY CHOICES</button>
     <button class="btn" id="btnPrivacy">PRIVACY POLICY</button>
+    <div id="testTools" hidden>
+      <div class="small" style="margin-top:14px;letter-spacing:2px;color:#ffcf4d">TESTFLIGHT ONLY · NOT IN THE APP STORE</div>
+      <div id="zoneBtns" style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px"></div>
+      <button class="btn" id="btnTestStyles">UNLOCK ALL STYLES: OFF</button>
+    </div>
     <button class="btn ghost" id="btnCloseSettings">CLOSE</button>
     <div class="small" id="purchaseStatus"></div>
   </div>
@@ -202,6 +207,9 @@ const clamp01 = v => Math.max(0, Math.min(1, v));
 // which covers the Dec 22 – Jan 21 In-App Event.
 const WINTER = (() => { const m = new Date().getMonth(); return m === 11 || m === 0; })();
 
+// TestFlight-only test tools (the app sets ASCENT_TESTFLIGHT; App Store builds never show them).
+let TEST = !!window.ASCENT_TESTFLIGHT, testRun = false;
+const skinOpen = k => best >= k.at || (TEST && store.get('testUnlockAll', false));
 // ---------- Building styles (unlocked by reaching zones) ----------
 const SKINS = [
   { id: 'classic', name: 'CLASSIC', at: 0 },
@@ -212,8 +220,8 @@ const SKINS = [
   { id: 'gold', name: 'GOLD', at: 150, how: 'REACH THE MOON' }
 ];
 let skin = store.get('skin', 'classic');
-if (!SKINS.some(k => k.id === skin && best >= k.at)) skin = 'classic';
-const unlockedCount = () => SKINS.filter(k => best >= k.at).length;
+if (!SKINS.some(k => k.id === skin && skinOpen(k))) skin = 'classic';
+const unlockedCount = () => SKINS.filter(skinOpen).length;
 
 // ---------- Game state ----------
 let state = 'menu'; // menu | play | paused | dying | revive | over
@@ -252,7 +260,7 @@ function resetRun() {
   // A few pre-built floors so the first tap already feels like a tower.
   chunks = []; sparks = []; rings = [];
   score = 0; combo = 0; perfects = 0; cam = 0; camTarget = 0; revived = false; lastZone = 0; flash = 0;
-  passedBest = false; runBest = best; resetView();
+  passedBest = false; runBest = best; resetView(); testRun = false;
   goldMode = false; wave = null; wob = 0; puffs = []; ghost = store.get('ghost', null);
   spawnMover();
 }
@@ -315,7 +323,7 @@ function drop() {
     haptic('soft');
   }
   if (best > 0 && !passedBest && y > best) { passedBest = true; newBestMoment(); }
-  const unlocked = SKINS.find(k => k.at > 0 && k.at === y && runBest < k.at);
+  const unlocked = !testRun && SKINS.find(k => k.at > 0 && k.at === y && runBest < k.at);
   if (unlocked) setTimeout(() => toast(`NEW STYLE UNLOCKED · ${unlocked.name}`), 2600);
   score = y; const sc = document.getElementById('score'); sc.textContent = score; sc.classList.remove('pop'); void sc.offsetWidth; sc.classList.add('pop');
   camTarget = Math.max(0, (y + 1) * BH - H * 0.42);
@@ -384,7 +392,7 @@ function doRevive() {
 function finish() {
   state = 'over'; stopMusic();
   gamesPlayed++; store.set('games', gamesPlayed);
-  const prevBest = best, isNew = score > best;
+  const prevBest = best, isNew = !testRun && score > best; // test runs never count
   if (isNew) {
     best = score; store.set('best', best);
     // the ghost of this tower shows up behind the next runs
@@ -392,12 +400,12 @@ function finish() {
     if (prevBest > 0) setTimeout(() => launchFireworks(5), 700);
   }
   updateStylesBadge();
-  if (score > 0) native('submitScore', { score });
+  if (score > 0 && !testRun) native('submitScore', { score });
   document.getElementById('overScore').textContent = score;
   document.getElementById('overBest').textContent = best;
   document.getElementById('overPerfect').textContent = perfects;
   document.getElementById('overZone').textContent = zoneOf(score) + 1;
-  document.getElementById('overNew').textContent = isNew && score > 0 ? '★ NEW BEST ★' : '';
+  document.getElementById('overNew').textContent = testRun ? 'TEST RUN · NOT SAVED' : isNew && score > 0 ? '★ NEW BEST ★' : '';
   hide('hud'); native('playing', { on: false });
   revealTower();
   // Asked on the 4th run, never on a run that also shows an interstitial (3, 6, 9…).
@@ -435,7 +443,7 @@ function hideAll() { ['menu', 'revive', 'over', 'settings', 'hud', 'pause', 'sty
 function renderStyles() {
   const grid = $('styleGrid'); grid.innerHTML = '';
   for (const k of SKINS) {
-    const open = best >= k.at, b = document.createElement('button');
+    const open = skinOpen(k), b = document.createElement('button');
     b.className = 'sty' + (k.id === skin ? ' sel' : '') + (open ? '' : ' locked');
     const c = document.createElement('canvas'); c.width = 180; c.height = 170; const g = c.getContext('2d'); g.scale(2, 2);
     const bh = 15, widths = [58, 56, 56, 52, 52];
@@ -486,6 +494,26 @@ $('btnNoRevive').onclick = () => { click(); clearInterval(reviveTimer); hide('re
 $('btnBoard').onclick = () => { click(); if (NATIVE) native('showLeaderboard'); else toast('LEADERBOARD IN THE APP'); };
 $('btnSettings').onclick = () => { click(); syncToggles(); hide('menu'); show('settings'); };
 $('btnCloseSettings').onclick = () => { click(); hide('settings'); show('menu'); };
+// Test: start one floor below a zone, so the first drop shows the zone arriving.
+function testStartAt(z) {
+  click(); hideAll(); startGame(); testRun = true;
+  const target = ZSTART[z] - 1; if (target < 1) return;
+  const b0 = blocks[0]; blocks.length = 1; chunks = [];
+  for (let i = 1; i <= target; i++) blocks.push({ x: b0.x, w: b0.w, i });
+  score = target; $('score').textContent = score; lastZone = zoneOf(score); passedBest = true; ghost = null;
+  cam = camTarget = (score + 1) * BH - H * 0.42; skyCam = lastSky = cam; actors = [];
+  spawnMover(); toast(`TEST · DROP ONE TO ENTER ${ZONES[z].name}`);
+}
+function enableTestTools() {
+  TEST = true; $('testTools').hidden = false;
+  const zb = $('zoneBtns'); zb.innerHTML = '';
+  ZONES.forEach((zz, z) => { const b = document.createElement('button'); b.className = 'btn'; b.style.cssText = 'margin:0;padding:10px 2px;font-size:10px;letter-spacing:.5px';
+    b.textContent = `${z + 1} · ${zz.name}`; b.onclick = () => testStartAt(z); zb.appendChild(b); });
+  const ts = () => $('btnTestStyles').textContent = 'UNLOCK ALL STYLES: ' + (store.get('testUnlockAll', false) ? 'ON' : 'OFF');
+  $('btnTestStyles').onclick = () => { click(); store.set('testUnlockAll', !store.get('testUnlockAll', false)); if (!SKINS.some(k => k.id === skin && skinOpen(k))) skin = 'classic'; ts(); updateStylesBadge(); };
+  ts();
+}
+if (TEST) enableTestTools();
 $('btnStyles').onclick = () => { click(); store.set('stylesSeen', unlockedCount()); updateStylesBadge(); renderStyles(); hide('menu'); show('styles'); };
 $('btnCloseStyles').onclick = () => { click(); hide('styles'); show('menu'); };
 $('togSound').onclick = () => { soundOn = !soundOn; store.set('sound', soundOn); syncToggles(); if (!soundOn) stopMusic(); click(); };
@@ -513,6 +541,7 @@ window.nativeEvent = function (ev) {
     case 'audioReset': rebuildAudio(); break;
     case 'toast': toast(ev.message || ''); break;
     case 'pause': pause(); break;
+    case 'testTools': if (!TEST || $('testTools').hidden) enableTestTools(); break;
   }
 };
 
