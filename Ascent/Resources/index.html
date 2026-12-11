@@ -42,9 +42,18 @@
   #overCard{transition:opacity .35s ease-out,transform .35s cubic-bezier(.2,1.4,.4,1)}
   #overCard.out{opacity:0;transform:translateY(40px);pointer-events:none}
   #pause .card{width:min(300px,86vw)}
+  #styleGrid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:14px}
+  .sty{pointer-events:auto;background:rgba(255,255,255,.07);border:1.5px solid rgba(255,255,255,.14);border-radius:14px;padding:6px 4px 8px;font-size:11px;font-weight:800;letter-spacing:1px;color:#fff}
+  .sty.sel{border-color:#ffcf4d;background:rgba(255,207,77,.16)}
+  .sty canvas{width:100%;height:auto;display:block;margin-bottom:4px}
+  .sty small{display:block;font-size:8px;opacity:.7;letter-spacing:.5px;margin-top:2px;min-height:20px;line-height:1.25}
+  .sty.locked canvas{filter:grayscale(1) brightness(.45)}
+  #btnStyles{position:relative}
+  #btnStyles.dot::after{content:"";position:absolute;top:6px;right:6px;width:9px;height:9px;border-radius:5px;background:#ff5a4e;box-shadow:0 0 0 2px rgba(10,14,40,.8)}
   #revive .ring{width:118px;height:118px;margin:16px auto 4px;position:relative}
   #revive svg{transform:rotate(-90deg)}
   #revive .ring span{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:40px;font-weight:900}
+  #toast.top{top:calc(env(safe-area-inset-top) + 24px);bottom:auto}
   #toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 90px);transform:translateX(-50%);background:rgba(0,0,0,.72);padding:10px 18px;border-radius:14px;font-size:13px;font-weight:700;letter-spacing:1px;opacity:0;transition:opacity .25s;pointer-events:none;text-align:center;max-width:86vw}
   .setrow{display:flex;justify-content:space-between;align-items:center;padding:12px 2px;border-bottom:1px solid rgba(255,255,255,.1);font-weight:700;letter-spacing:1px;font-size:14px}
   .setrow:last-of-type{border:0}
@@ -65,6 +74,7 @@
 
 <div id="menu" class="layer">
   <div id="menuTop">
+    <button class="btn icon" id="btnStyles" aria-label="Building styles">🏙️</button>
     <button class="btn icon" id="btnBoard" aria-label="Leaderboard">🏆</button>
     <button class="btn icon" id="btnSettings" aria-label="Settings">⚙︎</button>
   </div>
@@ -123,6 +133,14 @@
   </div>
 </div>
 
+<div id="styles" class="layer" hidden>
+  <div class="card">
+    <h2>BUILDING STYLES</h2>
+    <div id="styleGrid"></div>
+    <button class="btn ghost" id="btnCloseStyles">CLOSE</button>
+  </div>
+</div>
+
 <div id="pause" class="layer" hidden>
   <div class="card">
     <h2>PAUSED</h2>
@@ -165,18 +183,37 @@ function resize() {
   BH = Math.round(PW * 0.085);
   BASEW = PW * 0.62;
 }
-window.addEventListener('resize', () => { resize(); buildLayers(); }); resize();
+window.addEventListener('resize', () => { resize(); buildLayers(); if (state === 'menu') resetView(); }); resize();
 
 // ---------- Zones ----------
-// Every 25 floors the sky changes and a new twist stacks on top.
+// Every 25 floors the sky changes and a new twist stacks on top. The Moon (floor 150) is a secret.
 const ZONES = [
   { name: 'CITY', hint: 'TAP WHEN IT LINES UP', sky: ['#1b2a6b', '#e07a8a'], hue: 200 },
   { name: 'CLOUDS', hint: 'THE WIND PICKS UP', sky: ['#3a6fd8', '#bfe3ff'], hue: 150 },
   { name: 'STRATOSPHERE', hint: 'BLOCKS GET SNEAKY', sky: ['#14164a', '#5a3fb0'], hue: 290 },
   { name: 'ORBIT', hint: 'WELCOME TO SPACE', sky: ['#02030c', '#1a1340'], hue: 40 },
-  { name: 'DEEP SPACE', hint: 'NO ONE GETS HERE', sky: ['#000000', '#2a0a2a'], hue: 330 }
+  { name: 'DEEP SPACE', hint: 'FEW GET THIS FAR', sky: ['#000000', '#2a0a2a'], hue: 330 },
+  { name: 'THE MOON', hint: 'YOU MADE IT. ALMOST NOBODY DOES', sky: ['#000003', '#16161f'], hue: 210 }
 ];
-function zoneOf(floor) { return Math.min(ZONES.length - 1, Math.floor(floor / 25)); }
+const ZSTART = [0, 25, 50, 75, 100, 150];
+function zoneOf(floor) { let z = 0; while (z + 1 < ZSTART.length && floor >= ZSTART[z + 1]) z++; return z; }
+const clamp01 = v => Math.max(0, Math.min(1, v));
+// Winter look (snowfall, warm windows, snowy roofs) for December and January,
+// which covers the Dec 22 – Jan 21 In-App Event.
+const WINTER = (() => { const m = new Date().getMonth(); return m === 11 || m === 0; })();
+
+// ---------- Building styles (unlocked by reaching zones) ----------
+const SKINS = [
+  { id: 'classic', name: 'CLASSIC', at: 0 },
+  { id: 'brick', name: 'BRICK', at: 25, how: 'REACH THE CLOUDS' },
+  { id: 'glass', name: 'GLASS', at: 50, how: 'REACH THE STRATOSPHERE' },
+  { id: 'ice', name: 'ICE', at: 75, how: 'REACH ORBIT' },
+  { id: 'neon', name: 'NEON', at: 100, how: 'REACH DEEP SPACE' },
+  { id: 'gold', name: 'GOLD', at: 150, how: 'REACH THE MOON' }
+];
+let skin = store.get('skin', 'classic');
+if (!SKINS.some(k => k.id === skin && best >= k.at)) skin = 'classic';
+const unlockedCount = () => SKINS.filter(k => best >= k.at).length;
 
 // ---------- Game state ----------
 let state = 'menu'; // menu | play | paused | dying | revive | over
@@ -186,15 +223,23 @@ let lastZone = 0, flash = 0, passedBest = false, runBest = 0;
 // View: zoom/ground move only for the game-over pull-back that shows the whole tower.
 let zoom = 1, zoomTarget = 1, ground = 0, groundTarget = 0, skyCam = 0;
 let wind = 0, windShown = 0; // current wind (+ blows right), smoothed for the streaks
+let goldMode = false, wave = null, wob = 0, NOW = 0, ghost = null;
 for (let i = 0; i < 26; i++) streaks.push({ x: Math.random(), y: Math.random(), l: 0.4 + Math.random() * 0.8 });
 for (let i = 0; i < 90; i++) stars.push({ x: Math.random(), y: Math.random() * 3000, r: Math.random() * 1.6 + 0.3 });
 
-const colorCache = [];
-function blockColor(i) { return colorCache[i] || (colorCache[i] = makeColor(i)); }
-function makeColor(i) {
-  const z = ZONES[zoneOf(i)];
-  const h = (z.hue + i * 6) % 360;
-  return { top: `hsl(${h},90%,76%)`, side: `hsl(${h},72%,60%)`, deep: `hsl(${h},70%,48%)`, dark: `hsl(${h},68%,36%)` };
+const colorCache = {};
+function blockColor(i) { const k = goldMode ? 'gold' : skin, c = colorCache[k] || (colorCache[k] = []); return c[i] || (c[i] = makeColor(i, k)); }
+function makeColor(i, kind) {
+  const hsl = (h, s, l) => `hsl(${h},${s}%,${l}%)`, v = ((i * 37) % 7) - 3;
+  switch (kind) {
+    case 'brick': return { kind, top: hsl(18 + v, 40, 64), side: hsl(12 + v, 52, 47), deep: hsl(9 + v, 55, 35), dark: hsl(8, 50, 24) };
+    case 'glass': return { kind, top: hsl(192, 55, 84), side: hsl(198 + v, 62, 60), deep: hsl(214 + v, 70, 34), dark: hsl(216, 60, 24) };
+    case 'ice': return { kind, top: hsl(190, 70, 97), side: hsl(192 + v, 65, 86), deep: hsl(200, 55, 67), dark: hsl(205, 45, 52) };
+    case 'neon': return { kind, top: '#2d2052', side: '#1e1540', deep: '#100a26', dark: '#0b0719', neon: hsl((i * 24) % 360, 100, 62) };
+    case 'gold': return { kind, top: hsl(50, 100, 80), side: hsl(45, 92, 58), deep: hsl(38, 88, 40), dark: hsl(33, 80, 28) };
+  }
+  const h = (ZONES[zoneOf(i)].hue + i * 6) % 360;
+  return { kind: 'classic', top: hsl(h, 90, 76), side: hsl(h, 72, 60), deep: hsl(h, 70, 48), dark: hsl(h, 68, 36) };
 }
 // Gentle start that ramps smoothly: 0.40 → 0.66 (floor 20) → 0.81 (40) → 0.98 (75) → 1.05 (100) play-widths/sec.
 // Tuned with simulated players so casual players reach the clouds and strong players reach orbit.
@@ -208,6 +253,7 @@ function resetRun() {
   chunks = []; sparks = []; rings = [];
   score = 0; combo = 0; perfects = 0; cam = 0; camTarget = 0; revived = false; lastZone = 0; flash = 0;
   passedBest = false; runBest = best; resetView();
+  goldMode = false; wave = null; wob = 0; puffs = []; ghost = store.get('ghost', null);
   spawnMover();
 }
 function spawnMover() {
@@ -251,22 +297,26 @@ function drop() {
     burst(x + w / 2, y, 14 + Math.min(combo, 10) * 2, true);
     tone(combo); haptic(combo >= 3 ? 'medium' : 'light');
     showCombo();
+    if (combo % 5 === 0) wave = { from: y, t: 0 };                       // light runs down the tower
+    if (combo >= 10 && !goldMode) { goldMode = true; haptic('success'); chime(); setTimeout(() => toast('★ GOLD TOWER · KEEP THE STREAK ★'), 150); }
   } else {
     const left = Math.max(x, top.x), right = Math.min(x + w, top.x + top.w);
     const overlap = right - left;
     if (overlap <= 0) { // missed completely
-      chunks.push(makeChunk(x, w, y, mover.dir));
+      const ch = makeChunk(x, w, y, mover.dir); ch.fatal = true; ch.life = 7; chunks.push(ch); // crashes into the street
       mover = null; die(); return;
     }
     // Slice the overhang
     const cutX = dx > 0 ? right : x, cutW = w - overlap;
     chunks.push(makeChunk(cutX, cutW, y, dx > 0 ? 1 : -1));
     blocks.push({ x: left, w: overlap, i: y, settle: 1 });
-    combo = 0;
+    combo = 0; goldMode = false;
     if (overlap / w >= 0.9) { flashText('GREAT'); thud(0.6); } else { hideCombo(); thud(1); }
     haptic('soft');
   }
   if (best > 0 && !passedBest && y > best) { passedBest = true; newBestMoment(); }
+  const unlocked = SKINS.find(k => k.at > 0 && k.at === y && runBest < k.at);
+  if (unlocked) setTimeout(() => toast(`NEW STYLE UNLOCKED · ${unlocked.name}`), 2600);
   score = y; const sc = document.getElementById('score'); sc.textContent = score; sc.classList.remove('pop'); void sc.offsetWidth; sc.classList.add('pop');
   camTarget = Math.max(0, (y + 1) * BH - H * 0.42);
   const z = zoneOf(score);
@@ -297,7 +347,7 @@ function startGame() {
 }
 function resetView() { zoom = zoomTarget = 1; ground = groundTarget = H * 0.92; skyCam = 0; }
 function die() {
-  state = 'dying'; shake = REDUCED_MOTION ? 0 : 0.35; crashSound(); haptic('heavy'); hideCombo(); stopMusic();
+  state = 'dying'; shake = REDUCED_MOTION ? 0 : 0.35; wob = REDUCED_MOTION ? 0 : 1; crashSound(); haptic('heavy'); hideCombo(); stopMusic();
   setTimeout(() => {
     if (state !== 'dying') return;
     if (!revived && rewardReady && score >= 5) openRevive(); else finish();
@@ -334,7 +384,14 @@ function doRevive() {
 function finish() {
   state = 'over'; stopMusic();
   gamesPlayed++; store.set('games', gamesPlayed);
-  const isNew = score > best; if (isNew) { best = score; store.set('best', best); }
+  const prevBest = best, isNew = score > best;
+  if (isNew) {
+    best = score; store.set('best', best);
+    // the ghost of this tower shows up behind the next runs
+    store.set('ghost', blocks.map(b => [+(b.x / PW).toFixed(3), +(b.w / PW).toFixed(3)]));
+    if (prevBest > 0) setTimeout(() => launchFireworks(5), 700);
+  }
+  updateStylesBadge();
   if (score > 0) native('submitScore', { score });
   document.getElementById('overScore').textContent = score;
   document.getElementById('overBest').textContent = best;
@@ -373,15 +430,31 @@ function goMenu() {
 const $ = id => document.getElementById(id);
 function show(id) { $(id).hidden = false; }
 function hide(id) { $(id).hidden = true; }
-function hideAll() { ['menu', 'revive', 'over', 'settings', 'hud', 'pause'].forEach(hide); }
+function hideAll() { ['menu', 'revive', 'over', 'settings', 'hud', 'pause', 'styles'].forEach(hide); }
+// Building styles screen: a little preview tower for each style.
+function renderStyles() {
+  const grid = $('styleGrid'); grid.innerHTML = '';
+  for (const k of SKINS) {
+    const open = best >= k.at, b = document.createElement('button');
+    b.className = 'sty' + (k.id === skin ? ' sel' : '') + (open ? '' : ' locked');
+    const c = document.createElement('canvas'); c.width = 180; c.height = 170; const g = c.getContext('2d'); g.scale(2, 2);
+    const bh = 15, widths = [58, 56, 56, 52, 52];
+    widths.forEach((w, q) => drawBlockAt(g, 12 + (q % 2) * 2 + (58 - w) / 2, 70 - q * bh, w, bh, q + 1, makeColor(q + 4, k.id), 0, q === 4, false));
+    b.appendChild(c); b.appendChild(document.createTextNode(k.name));
+    const sm = document.createElement('small'); sm.textContent = open ? (k.id === skin ? 'IN USE' : 'TAP TO USE') : '🔒 ' + k.how; b.appendChild(sm);
+    b.onclick = () => { click(); if (!open) { toast(k.how + ' TO UNLOCK'); return; } skin = k.id; store.set('skin', skin); haptic('light'); renderStyles(); };
+    grid.appendChild(b);
+  }
+}
+function updateStylesBadge() { $('btnStyles').classList.toggle('dot', unlockedCount() > store.get('stylesSeen', 1)); }
 let toastT = null;
-function toast(msg) { const t = $('toast'); t.textContent = msg; t.style.opacity = 1; clearTimeout(toastT); toastT = setTimeout(() => t.style.opacity = 0, 1800); }
+function toast(msg) { const t = $('toast'); t.classList.toggle('top', state === 'over'); t.textContent = msg; t.style.opacity = 1; clearTimeout(toastT); toastT = setTimeout(() => t.style.opacity = 0, 1800); }
 let comboT = null;
 function flashText(txt) { const c = $('combo'); c.textContent = txt; c.style.opacity = 1; clearTimeout(comboT); comboT = setTimeout(hideCombo, 900); }
 function showCombo() { flashText(combo >= 3 ? `PERFECT ×${combo}` : 'PERFECT'); }
 function hideCombo() { $('combo').style.opacity = 0; }
 function newBestMoment() {
-  toast('★ NEW BEST! ★'); haptic('success'); chime();
+  toast('★ NEW BEST! ★'); haptic('success'); chime(); launchFireworks(3);
   burst(blocks[blocks.length - 1].x + blocks[blocks.length - 1].w / 2, score + 1, 24, true);
 }
 let zoneT = null;
@@ -400,7 +473,7 @@ function updateNoAdsButton() {
 function onTap(e) {
   if (e.target.closest && e.target.closest('button')) return;
   unlockAudio();
-  if (state === 'menu') { if ($('settings').hidden) startGame(); return; }
+  if (state === 'menu') { if ($('settings').hidden && $('styles').hidden) startGame(); return; }
   if (state === 'paused') { resume(); return; }
   if (state === 'over') { showOverCard(); return; }   // tap skips the tower reveal
   if (state === 'play') drop();
@@ -413,6 +486,8 @@ $('btnNoRevive').onclick = () => { click(); clearInterval(reviveTimer); hide('re
 $('btnBoard').onclick = () => { click(); if (NATIVE) native('showLeaderboard'); else toast('LEADERBOARD IN THE APP'); };
 $('btnSettings').onclick = () => { click(); syncToggles(); hide('menu'); show('settings'); };
 $('btnCloseSettings').onclick = () => { click(); hide('settings'); show('menu'); };
+$('btnStyles').onclick = () => { click(); store.set('stylesSeen', unlockedCount()); updateStylesBadge(); renderStyles(); hide('menu'); show('styles'); };
+$('btnCloseStyles').onclick = () => { click(); hide('styles'); show('menu'); };
 $('togSound').onclick = () => { soundOn = !soundOn; store.set('sound', soundOn); syncToggles(); if (!soundOn) stopMusic(); click(); };
 $('togHaptic').onclick = () => { hapticOn = !hapticOn; store.set('haptic', hapticOn); syncToggles(); haptic('light'); };
 $('btnNoAds').onclick = () => { click(); native('purchaseRemoveAds'); };
@@ -468,6 +543,8 @@ const mtof = m => 440 * Math.pow(2, (m - 69) / 12);
 function tone(c) { const s = SCALE[Math.min(c - 1, SCALE.length - 1)]; note(mtof(72 + s), 0.28, 'triangle', 0.32); if (c >= 3) note(mtof(84 + s), 0.18, 'sine', 0.12, 0.03); }
 function thud(k = 1) { note(140, 0.12, 'square', 0.12 * k); note(90, 0.16, 'sine', 0.25 * k); }
 function crashSound() { note(220, 0.25, 'sawtooth', 0.15); note(110, 0.45, 'sawtooth', 0.15, 0.08); }
+function thunder() { note(48, 1.4, 'sine', 0.28); note(62, 1.0, 'triangle', 0.1, 0.06); note(38, 1.6, 'sine', 0.2, 0.15); }
+function pop() { note(700 + Math.random() * 500, 0.06, 'square', 0.035); note(180, 0.3, 'sine', 0.09); }
 function blip() { note(1320, 0.06, 'square', 0.05); }
 function chime() { [0, 4, 7, 12].forEach((s, k) => note(mtof(76 + s), 0.35, 'triangle', 0.18, k * 0.07)); }
 function click() { unlockAudio(); note(880, 0.05, 'sine', 0.08); }
@@ -525,8 +602,85 @@ function buildLayers() {
   const rg = vg.createRadialGradient(W / 2, H * 0.45, Math.min(W, H) * 0.35, W / 2, H * 0.5, Math.max(W, H) * 0.8);
   rg.addColorStop(0, 'rgba(0,0,0,0)'); rg.addColorStop(1, 'rgba(0,0,0,0.42)'); vg.fillStyle = rg; vg.fillRect(0, 0, W, H);
   vignette = v;
+  buildSpace();
   clouds = [];
   for (let k = 0; k < 16; k++) clouds.push({ x: Math.random() * 1.4 - 0.2, f: 30 + Math.random() * 34, s: 0.6 + Math.random() * 0.9, v: 0.004 + Math.random() * 0.01 });
+}
+// Pre-drawn space art: Earth at night, the Moon, a nebula and a galaxy (rebuilt on resize).
+let earthImg = null, moonImg = null, nebulaImg = null, galaxyImg = null;
+function seeded(seed) { let r = seed; return () => { r = (r * 16807) % 2147483647; return r / 2147483647; }; }
+function planetCanvas(R) {
+  const res = Math.min(DPR, 1400 / (2.2 * R)), pad = R * 0.1, c = document.createElement('canvas');
+  c.width = c.height = Math.ceil((2 * R + 2 * pad) * res); const g = c.getContext('2d'); g.scale(res, res); g.translate(pad + R, pad + R);
+  return [c, g];
+}
+function buildSpace() {
+  const rnd = seeded(4242);
+  { // Earth, night side, with city lights and a thin blue atmosphere
+    const R = W * 0.9, [c, g] = planetCanvas(R);
+    const og = g.createRadialGradient(-R * 0.3, -R * 0.4, R * 0.1, 0, 0, R); og.addColorStop(0, '#173866'); og.addColorStop(0.7, '#0b1a3a'); og.addColorStop(1, '#050b1e');
+    g.fillStyle = og; g.beginPath(); g.arc(0, 0, R, 0, 6.283); g.fill();
+    g.save(); g.beginPath(); g.arc(0, 0, R, 0, 6.283); g.clip();
+    for (let k = 0; k < 90; k++) { // city clusters, mostly on the visible upper cap
+      const ang = -Math.PI * (0.08 + rnd() * 0.84), dist = R * (0.6 + rnd() * 0.4), ccx = Math.cos(ang) * dist, ccy = Math.sin(ang) * dist;
+      if (ccx < -R * 0.45) continue; // sunlit side stays dark of cities
+      const n = 6 + (rnd() * 26 | 0);
+      for (let q = 0; q < n; q++) { g.fillStyle = `rgba(255,${190 + rnd() * 50 | 0},120,${0.35 + rnd() * 0.6})`; g.fillRect(ccx + (rnd() - 0.5) * R * 0.06, ccy + (rnd() - 0.5) * R * 0.03, 1 + rnd() * 1.6, 1 + rnd() * 1.6); }
+    }
+    const sg = g.createLinearGradient(-R, 0, -R * 0.2, 0); sg.addColorStop(0, 'rgba(120,195,255,0.6)'); sg.addColorStop(1, 'rgba(120,195,255,0)');
+    g.fillStyle = sg; g.fillRect(-R, -R, 2 * R, 2 * R); g.restore();
+    g.strokeStyle = 'rgba(110,190,255,0.2)'; g.lineWidth = R * 0.045; g.beginPath(); g.arc(0, 0, R, 0, 6.283); g.stroke();
+    g.strokeStyle = 'rgba(140,210,255,0.75)'; g.lineWidth = Math.max(2, R * 0.008); g.stroke();
+    earthImg = c;
+  }
+  { // the Moon's surface
+    const R = W * 1.1, [c, g] = planetCanvas(R);
+    const mg = g.createRadialGradient(-R * 0.3, -R * 0.5, R * 0.1, 0, 0, R); mg.addColorStop(0, '#d9d9df'); mg.addColorStop(1, '#6b6b76');
+    g.fillStyle = mg; g.beginPath(); g.arc(0, 0, R, 0, 6.283); g.fill();
+    g.save(); g.clip();
+    for (let k = 0; k < 70; k++) {
+      const ang = -Math.PI * (0.05 + rnd() * 0.9), dist = R * (0.55 + rnd() * 0.45), x = Math.cos(ang) * dist, y = Math.sin(ang) * dist, r = R * (0.008 + rnd() * rnd() * 0.07);
+      g.fillStyle = 'rgba(80,80,92,0.45)'; g.beginPath(); g.ellipse(x, y, r, r * 0.55, 0, 0, 6.283); g.fill();
+      g.strokeStyle = 'rgba(240,240,248,0.35)'; g.lineWidth = Math.max(1, r * 0.12); g.beginPath(); g.ellipse(x, y + r * 0.08, r, r * 0.55, 0, 0.2, 2.9); g.stroke();
+    }
+    g.restore(); moonImg = c;
+  }
+  { // nebula (soft, low-res on purpose)
+    const c = document.createElement('canvas'); c.width = 180; c.height = Math.round(180 * H / W); const g = c.getContext('2d');
+    g.globalCompositeOperation = 'lighter';
+    const cols = ['170,60,220', '230,70,150', '60,160,230', '120,80,255', '255,110,160'];
+    for (let k = 0; k < 9; k++) {
+      const x = rnd() * c.width, y = rnd() * c.height, r = 30 + rnd() * 70, col = cols[k % cols.length];
+      const rg = g.createRadialGradient(x, y, 0, x, y, r); rg.addColorStop(0, `rgba(${col},0.32)`); rg.addColorStop(1, `rgba(${col},0)`);
+      g.fillStyle = rg; g.fillRect(0, 0, c.width, c.height);
+    }
+    nebulaImg = c;
+  }
+  { // spiral galaxy
+    const S = 220, c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d');
+    const core = g.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S * 0.2); core.addColorStop(0, 'rgba(255,240,220,0.9)'); core.addColorStop(1, 'rgba(255,200,240,0)');
+    g.fillStyle = core; g.fillRect(0, 0, S, S);
+    for (let k = 0; k < 1400; k++) {
+      const t = Math.pow(rnd(), 0.7), arm = k % 2, ang = t * 7.5 + arm * Math.PI + (rnd() - 0.5) * 0.5, r = t * S * 0.46;
+      g.fillStyle = `rgba(${200 + rnd() * 55 | 0},${190 + rnd() * 50 | 0},255,${0.25 + rnd() * 0.5 * (1 - t)})`;
+      g.fillRect(S / 2 + Math.cos(ang) * r, S / 2 + Math.sin(ang) * r * 0.5, 1.2, 1.2);
+    }
+    galaxyImg = c;
+  }
+}
+function drawAurora(a) {
+  cx.globalCompositeOperation = 'lighter';
+  for (let b = 0; b < 3; b++) {
+    const base = H * (0.2 + b * 0.08), col = b === 1 ? '110,255,210' : b === 2 ? '180,120,255' : '90,255,150';
+    const gr = cx.createLinearGradient(0, base - 90, 0, base + 30);
+    gr.addColorStop(0, `rgba(${col},0)`); gr.addColorStop(0.75, `rgba(${col},${0.32 * a})`); gr.addColorStop(1, `rgba(${col},0)`);
+    cx.fillStyle = gr;
+    for (let x = 0; x < W; x += 6) {
+      const off = Math.sin(x * 0.012 + NOW * 0.5 + b * 2) * 24 + Math.sin(x * 0.033 - NOW * 0.8 + b) * 8;
+      cx.fillRect(x, base - 90 + off, 6, 120);
+    }
+  }
+  cx.globalCompositeOperation = 'source-over';
 }
 function drawCloud(x, y, s, a) {
   cx.fillStyle = `rgba(255,255,255,${a})`;
@@ -535,12 +689,20 @@ function drawCloud(x, y, s, a) {
   cx.fill();
 }
 function drawSky(dt) {
-  const cam = skyCam, f = (cam / BH) / 25, z = Math.min(ZONES.length - 1, Math.floor(f)), t = Math.min(1, Math.max(0, (f - z - 0.7) / 0.3));
-  const a = ZONES[z], b = ZONES[Math.min(ZONES.length - 1, z + 1)];
+  const cam = skyCam, floorF = skyFloor(), f = floorF / 25, z = zoneOf(floorF), nz = Math.min(ZONES.length - 1, z + 1);
+  const span = (ZSTART[nz] - ZSTART[z]) || 1, t = nz === z ? 0 : clamp01((floorF - (ZSTART[nz] - span * 0.3)) / (span * 0.3));
+  const a = ZONES[z], b = ZONES[nz];
   const g = cx.createLinearGradient(0, 0, 0, H);
   g.addColorStop(0, lerpColor(a.sky[0], b.sky[0], t)); g.addColorStop(1, lerpColor(a.sky[1], b.sky[1], t));
   cx.fillStyle = g; cx.fillRect(0, 0, W, H);
-  const now = performance.now() / 1000;
+  const now = NOW;
+  // deep space: a drifting nebula and a slowly turning galaxy
+  const deepA = clamp01((f - 3.6) / 0.6) * (1 - clamp01((floorF - 135) / 15) * 0.6);
+  if (deepA > 0 && nebulaImg) {
+    cx.globalAlpha = deepA * 0.9; cx.drawImage(nebulaImg, 0, Math.sin(now * 0.05) * 12 - 12, W, H + 24);
+    const gs = PW * 0.55; cx.globalAlpha = deepA * 0.85; cx.save(); cx.translate(W * 0.72, H * 0.24); cx.rotate(-0.4 + now * 0.015);
+    cx.drawImage(galaxyImg, -gs / 2, -gs / 2, gs, gs); cx.restore(); cx.globalAlpha = 1;
+  }
   // stars (twinkle), stronger the higher you go
   const starA = Math.min(1, Math.max(0.15, (f - 1.6) / 1.2));
   for (const s of stars) {
@@ -554,13 +716,20 @@ function drawSky(dt) {
     sg.addColorStop(0, 'rgba(255,220,150,0.95)'); sg.addColorStop(0.25, 'rgba(255,170,120,0.45)'); sg.addColorStop(1, 'rgba(255,140,120,0)');
     cx.fillStyle = sg; cx.fillRect(0, 0, W, H);
   }
-  // planet rising in orbit / deep space
-  if (f > 2.6) {
-    const p = Math.min(1, (f - 2.6) / 0.8), pr = W * 0.9, py = H + pr * 0.82 - p * pr * 0.18;
-    const pg = cx.createRadialGradient(W * 0.3, py - pr * 0.6, pr * 0.1, W * 0.5, py, pr);
-    pg.addColorStop(0, '#6fc3ff'); pg.addColorStop(0.6, '#1f5fb8'); pg.addColorStop(1, '#0a1a44');
-    cx.globalAlpha = p; cx.fillStyle = pg; cx.beginPath(); cx.arc(W * 0.5, py, pr, 0, 6.283); cx.fill();
-    cx.strokeStyle = 'rgba(140,210,255,0.6)'; cx.lineWidth = 3; cx.stroke(); cx.globalAlpha = 1;
+  // northern lights in the stratosphere
+  const auroraA = clamp01((f - 1.7) / 0.5) * clamp01((3.4 - f) / 0.6);
+  if (auroraA > 0) drawAurora(auroraA);
+  // Earth at night rises below you in orbit; near floor 150 it falls away and the Moon rises
+  if (f > 2.6 && earthImg) {
+    const p = Math.min(1, (f - 2.6) / 0.8), moonP = clamp01((floorF - 138) / 14), pr = W * 0.9;
+    const py = H + pr * 0.82 - p * pr * 0.18 + moonP * pr * 0.7, ps = earthImg.width / (2.2 * pr) || 1;
+    cx.globalAlpha = p * (1 - moonP * 0.9);
+    cx.drawImage(earthImg, W / 2 - pr * 1.1, py - pr * 1.1, pr * 2.2, pr * 2.2);
+    if (moonP > 0) {
+      const er = W * 0.13; cx.globalAlpha = moonP; cx.drawImage(earthImg, W * 0.22 - er * 1.1, H * 0.2 - er * 1.1, er * 2.2, er * 2.2);
+      const mr = W * 1.1, my = H + mr * 0.9 - moonP * mr * 0.2; cx.drawImage(moonImg, W / 2 - mr * 1.1, my - mr * 1.1, mr * 2.2, mr * 2.2);
+    }
+    cx.globalAlpha = 1;
   }
   // skyline parallax
   if (farCity && cam < H * 2.2) {
@@ -576,34 +745,80 @@ function drawSky(dt) {
 }
 function sy(worldY) { return H - (worldY - cam) - H * 0.08; } // world y (up) -> screen y
 function drawBlock(x, i, w, c, glow, yOverride, lit) {
-  const y = sy(yOverride !== undefined ? yOverride : i * BH) - BH, X = OX + x, d = BH * 0.32;
-  // right face
-  cx.fillStyle = c.dark; cx.beginPath(); cx.moveTo(X + w, y); cx.lineTo(X + w + d, y - d * 0.6); cx.lineTo(X + w + d, y + BH - d * 0.6); cx.lineTo(X + w, y + BH); cx.closePath(); cx.fill();
-  // top face
-  cx.fillStyle = c.top; cx.beginPath(); cx.moveTo(X, y); cx.lineTo(X + d, y - d * 0.6); cx.lineTo(X + w + d, y - d * 0.6); cx.lineTo(X + w, y); cx.closePath(); cx.fill();
-  // front face with a soft vertical gradient
-  const fg = cx.createLinearGradient(0, y, 0, y + BH); fg.addColorStop(0, c.side); fg.addColorStop(1, c.deep);
-  cx.fillStyle = fg; cx.fillRect(X, y, w, BH);
-  // windows: every floor is a lit floor of the skyscraper
-  const ww = BH * 0.2, wh = BH * 0.36, gap = BH * 0.48, wy = y + BH * 0.32;
-  const n = Math.floor((w - gap * 0.6) / gap);
+  drawBlockAt(cx, OX + x, sy(yOverride !== undefined ? yOverride : i * BH) - BH, w, BH, i, c, glow, lit, true);
+}
+function hash(a, b) { let h = (a * 374761393 + b * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return (h ^ (h >>> 16)) >>> 0; }
+// One floor of the skyscraper, in any style. `detail` adds the little things (people, cats, gardens).
+function drawBlockAt(g, X, y, w, bh, i, c, glow, lit, detail) {
+  const d = bh * 0.32, k = c.kind;
+  g.fillStyle = c.dark; g.beginPath(); g.moveTo(X + w, y); g.lineTo(X + w + d, y - d * 0.6); g.lineTo(X + w + d, y + bh - d * 0.6); g.lineTo(X + w, y + bh); g.closePath(); g.fill();
+  g.fillStyle = c.top; g.beginPath(); g.moveTo(X, y); g.lineTo(X + d, y - d * 0.6); g.lineTo(X + w + d, y - d * 0.6); g.lineTo(X + w, y); g.closePath(); g.fill();
+  if (WINTER) { // snow on the roof (only the top floor's roof is ever uncovered)
+    g.fillStyle = 'rgba(255,255,255,0.8)'; g.beginPath(); g.moveTo(X + 2, y); g.lineTo(X + d + 2, y - d * 0.6); g.lineTo(X + w * 0.85 + d, y - d * 0.6); g.lineTo(X + w * 0.85, y); g.closePath(); g.fill();
+  }
+  const fg = g.createLinearGradient(0, y, 0, y + bh); fg.addColorStop(0, c.side); fg.addColorStop(1, c.deep);
+  g.fillStyle = fg; g.fillRect(X, y, w, bh);
+  if (k === 'brick' && bh > 12) { g.fillStyle = 'rgba(70,25,12,0.35)'; g.fillRect(X, y + bh * 0.25, w, 1); g.fillRect(X, y + bh * 0.88, w, 1); }
+  const gap = bh * 0.48, n = Math.floor((w - gap * 0.6) / gap);
   if (n > 0) {
-    const start = X + (w - (n - 1) * gap - ww) / 2;
-    for (let k = 0; k < n; k++) {
-      const on = ((i * 7 + k * 13) % 5) < 2 || lit;
-      cx.fillStyle = on ? `rgba(255,240,190,${lit ? 0.95 : 0.75})` : 'rgba(0,0,30,0.28)';
-      cx.fillRect(start + k * gap, wy, ww, wh);
+    const glass = k === 'glass', ww = glass ? gap * 0.78 : bh * 0.2, wh = glass ? bh * 0.7 : bh * 0.36, wy = y + (glass ? bh * 0.15 : bh * 0.32);
+    const start = X + (w - (n - 1) * gap - ww) / 2, warm = WINTER ? '255,212,145' : '255,240,190';
+    for (let q = 0; q < n; q++) {
+      const hh = hash(i, q), wx = start + q * gap, on = lit || (hh % 5) < (WINTER ? 3 : 2);
+      if (k === 'neon') g.fillStyle = on ? (lit ? '#fff' : c.neon) : 'rgba(0,0,0,0.4)';
+      else if (glass) g.fillStyle = on ? `rgba(${warm},${lit ? 0.8 : 0.45})` : 'rgba(10,30,70,0.35)';
+      else g.fillStyle = on ? `rgba(${warm},${lit ? 0.95 : 0.75})` : 'rgba(0,0,30,0.28)';
+      g.fillRect(wx, wy, ww, wh);
+      if (detail && on && !lit && bh > 22 && k !== 'neon') {
+        if (hh % 31 === 0) drawPerson(g, wx + ww / 2, wy, wh, i);
+        else if (hh % 223 === 11) drawCat(g, wx + ww / 2, wy + wh, wh);
+      }
     }
   }
-  // crisp highlight on the front-top edge + a dark seam at the bottom
-  cx.fillStyle = 'rgba(255,255,255,0.45)'; cx.fillRect(X, y, w, 1.5);
-  cx.fillStyle = 'rgba(0,0,0,0.18)'; cx.fillRect(X, y + BH - 1.5, w, 1.5);
-  if (glow) { cx.fillStyle = `rgba(255,255,255,${glow * 0.55})`; cx.fillRect(X, y - d * 0.6, w + d, BH + d * 0.6); }
+  if (k === 'glass') { // reflection sweep
+    g.fillStyle = 'rgba(255,255,255,0.13)'; g.beginPath(); g.moveTo(X + w * 0.15, y + bh); g.lineTo(X + w * 0.32, y); g.lineTo(X + w * 0.42, y); g.lineTo(X + w * 0.25, y + bh); g.fill();
+  } else if (k === 'ice') { // frost sparkle
+    for (let q = 0; q < 3; q++) { const hh = hash(i + 91, q), a = 0.5 + 0.5 * Math.sin(NOW * 3 + hh); g.fillStyle = `rgba(255,255,255,${a})`; g.fillRect(X + (hh % 1000) / 1000 * w, y + ((hh >> 10) % 100) / 100 * bh, 2, 2); }
+  } else if (k === 'neon') { // glowing outline
+    g.strokeStyle = c.neon; g.globalAlpha = 0.35; g.lineWidth = 5; g.strokeRect(X + 1, y + 1, w - 2, bh - 2);
+    g.globalAlpha = 1; g.lineWidth = 1.5; g.strokeRect(X + 1, y + 1, w - 2, bh - 2);
+  }
+  if (k === 'gold') { // a shine that slides across
+    const sx = X + ((NOW * 0.5 + i * 0.06) % 1.8 - 0.4) * w;
+    g.save(); g.beginPath(); g.rect(X, y, w, bh); g.clip(); g.fillStyle = 'rgba(255,255,255,0.35)';
+    g.beginPath(); g.moveTo(sx, y + bh); g.lineTo(sx + bh * 0.5, y); g.lineTo(sx + bh * 0.9, y); g.lineTo(sx + bh * 0.4, y + bh); g.fill(); g.restore();
+  }
+  if (detail && i > 0 && i % 10 === 0 && bh > 14) { // sky garden every 10 floors, with its floor number
+    g.fillStyle = '#2c6b35'; g.fillRect(X, y + bh * 0.8, w, bh * 0.2);
+    g.fillStyle = '#4fb35a'; for (let bx = X + bh * 0.2; bx < X + w - 2; bx += bh * 0.34) { g.beginPath(); g.arc(bx, y + bh * 0.8, bh * (0.1 + (hash(i, bx | 0) % 3) * 0.03), 0, 6.283); g.fill(); }
+    g.fillStyle = 'rgba(0,0,0,0.45)'; g.fillRect(X + 3, y + 3, bh * 0.62, bh * 0.3);
+    g.fillStyle = '#fff'; g.font = `800 ${Math.round(bh * 0.22)}px -apple-system,Arial`; g.textAlign = 'center'; g.fillText(String(i), X + 3 + bh * 0.31, y + 3 + bh * 0.23); g.textAlign = 'left';
+  }
+  g.fillStyle = 'rgba(255,255,255,0.45)'; g.fillRect(X, y, w, 1.5);
+  g.fillStyle = 'rgba(0,0,0,0.18)'; g.fillRect(X, y + bh - 1.5, w, 1.5);
+  if (glow) { g.fillStyle = `rgba(255,255,255,${glow * 0.55})`; g.fillRect(X, y - d * 0.6, w + d, bh + d * 0.6); }
+}
+// A tiny resident in a lit window. Near the top of the tower they wave at you.
+function drawPerson(g, x, wy, wh, i) {
+  const s = wh / 13, waving = state === 'play' && i >= score - 2;
+  g.fillStyle = 'rgba(40,25,30,0.85)';
+  g.beginPath(); g.arc(x, wy + wh * 0.38, 1.6 * s, 0, 6.283); g.fill();
+  g.fillRect(x - 1.9 * s, wy + wh * 0.55, 3.8 * s, wh * 0.45);
+  if (waving) { const a = Math.sin(NOW * 9) * 0.6; g.strokeStyle = g.fillStyle; g.lineWidth = 1.1 * s; g.beginPath(); g.moveTo(x + 1.6 * s, wy + wh * 0.6); g.lineTo(x + 1.6 * s + Math.sin(a) * 3 * s, wy + wh * 0.6 - Math.cos(a) * 4 * s); g.stroke(); }
+}
+// The window cat. Rare on purpose.
+function drawCat(g, x, sill, wh) {
+  const s = wh / 13; g.fillStyle = 'rgba(25,15,20,0.9)';
+  g.beginPath(); g.ellipse(x, sill - 2.2 * s, 2.6 * s, 2 * s, 0, 0, 6.283); g.fill();
+  g.beginPath(); g.arc(x - 1.6 * s, sill - 4.6 * s, 1.5 * s, 0, 6.283); g.fill();
+  g.beginPath(); g.moveTo(x - 2.9 * s, sill - 5.3 * s); g.lineTo(x - 2.6 * s, sill - 7 * s); g.lineTo(x - 1.9 * s, sill - 5.8 * s); g.moveTo(x - 1.3 * s, sill - 5.8 * s); g.lineTo(x - 0.6 * s, sill - 7 * s); g.lineTo(x - 0.3 * s, sill - 5.3 * s); g.fill();
+  g.strokeStyle = g.fillStyle; g.lineWidth = 0.9 * s; g.beginPath(); g.moveTo(x + 2.4 * s, sill - 1.5 * s); g.quadraticCurveTo(x + 5 * s, sill - 2 * s + Math.sin(NOW * 2) * s, x + 4 * s, sill - 5 * s); g.stroke();
 }
 function render(dt) {
   cx.save();
   if (shake > 0) cx.translate((Math.random() - 0.5) * 14 * shake, (Math.random() - 0.5) * 14 * shake);
   drawSky(dt);
+  drawActors();
   // wind streaks show which way the wind blows and how hard
   const wa = Math.min(1, Math.abs(windShown) / 0.2);
   if (wa > 0.02) {
@@ -616,12 +831,26 @@ function render(dt) {
   if (zoomed) { cx.save(); cx.translate(W / 2, ground); cx.scale(zoom, zoom); cx.translate(-W / 2, -H * 0.92); }
   // ground plaza
   const gy = sy(0);
-  if (gy < H / Math.min(1, zoom) + 10) { const gg = cx.createLinearGradient(0, gy, 0, gy + H * 0.12); gg.addColorStop(0, '#1a1c3a'); gg.addColorStop(1, '#0a0b1c'); cx.fillStyle = gg; const gw = W / Math.min(1, zoom); cx.fillRect(W / 2 - gw / 2 - 20, gy, gw + 40, H / Math.min(1, zoom) + 40); }
+  if (gy < H / Math.min(1, zoom) + 10) { const gg = cx.createLinearGradient(0, gy, 0, gy + H * 0.12); gg.addColorStop(0, '#1a1c3a'); gg.addColorStop(1, '#0a0b1c'); cx.fillStyle = gg; const gw = W / Math.min(1, zoom); cx.fillRect(W / 2 - gw / 2 - 20, gy, gw + 40, H / Math.min(1, zoom) + 40); drawStreet(gy); }
   // tower (only visible slice)
   const firstVisible = zoomed ? 0 : Math.max(0, Math.floor((cam - BH * 2) / BH));
-  for (let k = firstVisible; k < blocks.length; k++) { const b = blocks[k]; drawBlock(b.x, b.i, b.w, blockColor(b.i), b.glow || 0, b.settle ? (b.i + b.settle * 0.25) * BH : undefined, (b.lit || 0) > 0.05); }
+  const waveFront = wave ? wave.from - wave.t * 45 : -99, nB = blocks.length;
+  for (let k = firstVisible; k < nB; k++) {
+    const b = blocks[k], fromTop = nB - 1 - k, inWave = !!wave && Math.abs(b.i - waveFront) < 2.2;
+    const dx = wob > 0 && fromTop < 6 ? Math.sin(NOW * 22 + fromTop) * wob * BH * 0.22 * (6 - fromTop) / 6 : 0; // the top teeters after a miss
+    drawBlock(b.x + dx, b.i, b.w, blockColor(b.i), (b.glow || 0) + (inWave ? 0.22 : 0), b.settle ? (b.i + b.settle * 0.25) * BH : undefined, (b.lit || 0) > 0.05 || inWave);
+  }
   const top = blocks[blocks.length - 1];
   const live = state === 'play' || state === 'dying' || state === 'revive' || state === 'paused';
+  if (state === 'over' && nB > 1) drawRoof(top);
+  // the ghost of your best tower, above where you are now
+  if (live && ghost && ghost.length > score + 2) {
+    cx.fillStyle = 'rgba(255,255,255,0.07)'; cx.strokeStyle = 'rgba(255,255,255,0.22)'; cx.lineWidth = 1;
+    for (let f = score + 2; f < ghost.length; f++) {
+      const yy = sy(f * BH) - BH; if (yy > H + BH) continue; if (yy < -BH) break;
+      const gx = OX + ghost[f][0] * PW, gw2 = ghost[f][1] * PW; cx.fillRect(gx, yy, gw2, BH); cx.strokeRect(gx + 0.5, yy + 0.5, gw2 - 1, BH - 1);
+    }
+  }
   // your best height, as a line to beat
   if (live && runBest > 0 && !passedBest) {
     const ly = sy((runBest + 1) * BH) - BH * 0.6 * 0.32;
@@ -664,15 +893,163 @@ function render(dt) {
     cx.beginPath(); cx.arc(OX + p.x, sy(p.y), p.r, 0, 6.283); cx.fill();
   }
   cx.globalCompositeOperation = 'source-over'; cx.globalAlpha = 1;
+  drawPuffs();
   if (zoomed) cx.restore();
   if (vignette) cx.drawImage(vignette, 0, 0, W, H);
+  drawOverlayFx();
   if (flash > 0) { cx.fillStyle = `rgba(255,255,255,${flash * 0.5})`; cx.fillRect(0, 0, W, H); }
   cx.restore();
+}
+
+// ---------- Living world: things that fly by, weather, fireworks, traffic ----------
+let actors = [], actorT = 1, lastSky = 0, bolt = null, boltT = 6, fws = [], fsparks = [], puffs = [];
+const flakes = [], cars = [];
+for (let k = 0; k < 70; k++) flakes.push({ x: Math.random(), y: Math.random(), r: 0.8 + Math.random() * 1.8, v: 0.03 + Math.random() * 0.05, ph: Math.random() * 6 });
+for (let k = 0; k < 7; k++) cars.push({ x: Math.random(), lane: k % 2, v: (0.05 + Math.random() * 0.06) * (k % 2 ? -1 : 1), col: ['#e8eef7', '#ff6b5e', '#4fa3ff', '#ffd23f', '#2b2b38'][k % 5] });
+function spawnActor(z) {
+  const r = Math.random(), dir = Math.random() < 0.5 ? 1 : -1, a = { dir, x: dir > 0 ? -0.2 : 1.2, y: 0.1 + Math.random() * 0.35, t: 0, s: PW / 390 };
+  if (z === 0) Object.assign(a, r < 0.6 ? { type: 'birds', n: 3 + (Math.random() * 4 | 0), sp: 0.07 } : { type: 'blimp', sp: 0.025 });
+  else if (z === 1) Object.assign(a, r < 0.55 ? { type: 'balloon', sp: 0.02, hue: Math.random() * 360 | 0 } : { type: 'plane', sp: 0.1 });
+  else if (z === 2) Object.assign(a, r < 0.55 ? { type: 'jet', sp: 0.16, y: 0.06 + Math.random() * 0.25 } : { type: 'wballoon', sp: 0, x: 0.15 + Math.random() * 0.7, y: 1.1 });
+  else if (z === 3 || z === 5) Object.assign(a, r < 0.4 ? { type: 'sat', sp: 0.025 } : r < 0.6 ? { type: 'station', sp: 0.018 } : { type: 'shoot', sp: 0.9, x: Math.random(), y: Math.random() * 0.3 });
+  else Object.assign(a, r < 0.65 ? { type: 'shoot', sp: 0.9, x: Math.random(), y: Math.random() * 0.3 } : { type: 'comet', sp: 0.04 });
+  actors.push(a);
+}
+function updateWorld(dt) {
+  const dSky = skyCam - lastSky; lastSky = skyCam;
+  if (Math.abs(dSky) > H) actors = [];
+  for (const a of actors) {
+    a.t += dt; a.x += a.dir * a.sp * dt; a.y += dSky * 0.35 / H;
+    if (a.type === 'wballoon') a.y -= 0.025 * dt;
+    if (a.type === 'shoot') a.y += 0.45 * dt;
+  }
+  actors = actors.filter(a => a.x > -0.4 && a.x < 1.4 && a.y < 1.4 && a.y > -0.5 && !(a.type === 'shoot' && a.t > 0.9));
+  if ((actorT -= dt) <= 0 && actors.length < 4) { spawnActor(zoneOf(skyFloor())); actorT = 2 + Math.random() * 4; }
+  // lightning in the cloud zone
+  if (bolt) { bolt.t += dt; if (bolt.t > 0.35) bolt = null; }
+  if (state === 'play' && zoneOf(skyFloor()) === 1 && (boltT -= dt) <= 0) {
+    boltT = 5 + Math.random() * 7; const pts = [], x0 = (0.15 + Math.random() * 0.7) * W; let x = x0;
+    for (let y = 0; y <= H * 0.42; y += H * 0.035) { pts.push([x, y]); x += (Math.random() - 0.5) * W * 0.07; }
+    bolt = { pts, t: 0 }; if (!REDUCED_MOTION) flash = Math.max(flash, 0.5); setTimeout(thunder, 180);
+  }
+  for (const k of fws) { k.y += k.vy * dt; if (k.y <= k.ty) { k.done = true; pop(); for (let q = 0; q < 42; q++) { const ang = q / 42 * 6.283, sp = (0.18 + Math.random() * 0.12) * W; fsparks.push({ x: k.x * W, y: k.y * H, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, life: 1.3, hue: k.hue }); } } }
+  fws = fws.filter(k => !k.done);
+  for (const p of fsparks) { p.vy += W * 0.35 * dt; p.vx *= 0.985; p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt; }
+  fsparks = fsparks.filter(p => p.life > 0);
+  for (const p of puffs) { p.r += p.vr * dt; p.x += p.vx * dt; p.y += BH * 0.4 * dt; p.life -= dt * 0.8; }
+  puffs = puffs.filter(p => p.life > 0);
+  for (const f of flakes) { f.y += f.v * dt * (1 + f.r * 0.3); f.x += (Math.sin(NOW + f.ph) * 0.01 + windShown * 0.25) * dt; if (f.y > 1.02) { f.y = -0.02; f.x = Math.random(); } if (f.x > 1.02) f.x -= 1.04; if (f.x < -0.02) f.x += 1.04; }
+  for (const c of cars) { c.x += c.v * dt; if (c.x > 1.15) c.x = -0.15; if (c.x < -0.15) c.x = 1.15; }
+  if (wave) { wave.t += dt; if (wave.t > 3) wave = null; }
+  wob = Math.max(0, wob - dt * 0.9);
+}
+// The floor the sky is showing: the one level with the moving block (the camera itself trails ~0.42 of a screen below).
+function skyFloor() { return (skyCam + H * 0.42) / BH; }
+function launchFireworks(n) { for (let k = 0; k < n; k++) fws.push({ x: 0.15 + Math.random() * 0.7, y: 1.05 + k * 0.12, vy: -(0.75 + Math.random() * 0.25), ty: 0.12 + Math.random() * 0.25, hue: Math.random() * 360 | 0 }); }
+function dust(x) { for (let q = 0; q < 16; q++) puffs.push({ x: x + (Math.random() - 0.5) * BH * 1.5, y: Math.random() * BH * 0.3, r: BH * 0.2, vr: BH * (0.5 + Math.random()), vx: (Math.random() - 0.5) * BH * 3, life: 1 }); }
+function drawActors() {
+  for (const a of actors) {
+    const x = a.x * W, y = a.y * H, s = a.s, d = a.dir;
+    switch (a.type) {
+      case 'birds': cx.strokeStyle = 'rgba(25,20,45,0.75)'; cx.lineWidth = 1.6; cx.beginPath();
+        for (let k = 0; k < a.n; k++) { const bx = x - d * k * 16 * s, by = y + (k % 2) * 9 * s + k * 3 * s, fl = Math.sin(NOW * 11 + k * 1.7) * 4 * s; cx.moveTo(bx - 6 * s, by - fl); cx.lineTo(bx, by); cx.lineTo(bx + 6 * s, by - fl); }
+        cx.stroke(); break;
+      case 'blimp': { const bg = cx.createLinearGradient(0, y - 15 * s, 0, y + 15 * s); bg.addColorStop(0, '#e9ecf5'); bg.addColorStop(1, '#8f96ad');
+        cx.fillStyle = bg; cx.beginPath(); cx.ellipse(x, y, 46 * s, 15 * s, 0, 0, 6.283); cx.fill();
+        cx.fillStyle = '#7a8096'; cx.beginPath(); cx.moveTo(x - d * 40 * s, y); cx.lineTo(x - d * 54 * s, y - 13 * s); cx.lineTo(x - d * 50 * s, y); cx.lineTo(x - d * 54 * s, y + 13 * s); cx.fill();
+        cx.fillRect(x - 8 * s, y + 13 * s, 16 * s, 5 * s);
+        cx.fillStyle = '#ff7a59'; cx.font = `900 ${9 * s}px -apple-system,Arial`; cx.textAlign = 'center'; cx.fillText('ASCENT', x, y + 3 * s); cx.textAlign = 'left';
+        if (Math.sin(NOW * 4) > 0.6) { cx.fillStyle = '#ff4040'; cx.fillRect(x + d * 44 * s, y - 2, 3, 3); } break; }
+      case 'balloon': { const by = y + Math.sin(NOW * 0.8 + a.hue) * 6 * s, r = 17 * s;
+        cx.fillStyle = `hsl(${a.hue},80%,58%)`; cx.beginPath(); cx.arc(x, by, r, 0, 6.283); cx.fill();
+        cx.fillStyle = `hsl(${(a.hue + 40) % 360},90%,72%)`; cx.beginPath(); cx.ellipse(x, by, r * 0.38, r, 0, 0, 6.283); cx.fill();
+        cx.strokeStyle = 'rgba(60,40,30,0.8)'; cx.lineWidth = 1; cx.beginPath(); cx.moveTo(x - r * 0.6, by + r * 0.8); cx.lineTo(x - 4 * s, by + r + 9 * s); cx.moveTo(x + r * 0.6, by + r * 0.8); cx.lineTo(x + 4 * s, by + r + 9 * s); cx.stroke();
+        cx.fillStyle = '#8a5a3a'; cx.fillRect(x - 4 * s, by + r + 9 * s, 8 * s, 6 * s); break; }
+      case 'plane': cx.fillStyle = 'rgba(235,240,250,0.95)'; cx.beginPath(); cx.ellipse(x, y, 18 * s, 3 * s, 0, 0, 6.283); cx.fill();
+        cx.beginPath(); cx.moveTo(x - d * 2 * s, y); cx.lineTo(x - d * 9 * s, y + 9 * s); cx.lineTo(x - d * 5 * s, y); cx.lineTo(x - d * 9 * s, y - 9 * s); cx.fill();
+        cx.beginPath(); cx.moveTo(x - d * 14 * s, y); cx.lineTo(x - d * 19 * s, y - 7 * s); cx.lineTo(x - d * 17 * s, y); cx.fill();
+        if (Math.sin(NOW * 7) > 0.3) { cx.fillStyle = '#ff3b3b'; cx.fillRect(x - d * 7 * s, y + 8 * s, 2.5, 2.5); cx.fillStyle = '#4dff7a'; cx.fillRect(x - d * 7 * s, y - 9 * s, 2.5, 2.5); } break;
+      case 'jet': { const len = Math.min(a.t * a.sp * W, W * 0.7), tg = cx.createLinearGradient(x, 0, x - d * len, 0);
+        tg.addColorStop(0, 'rgba(255,255,255,0.75)'); tg.addColorStop(1, 'rgba(255,255,255,0)');
+        cx.strokeStyle = tg; cx.lineWidth = 2.5 * s; cx.beginPath(); cx.moveTo(x - d * 6 * s, y); cx.lineTo(x - d * len, y + Math.sin(NOW) * 2); cx.stroke();
+        cx.fillStyle = '#f4f6fb'; cx.beginPath(); cx.moveTo(x + d * 6 * s, y); cx.lineTo(x - d * 5 * s, y - 4 * s); cx.lineTo(x - d * 3 * s, y); cx.lineTo(x - d * 5 * s, y + 4 * s); cx.fill(); break; }
+      case 'wballoon': cx.fillStyle = 'rgba(245,245,250,0.95)'; cx.beginPath(); cx.arc(x, y, 11 * s, 0, 6.283); cx.fill();
+        cx.strokeStyle = 'rgba(220,220,230,0.7)'; cx.lineWidth = 1; cx.beginPath(); cx.moveTo(x, y + 11 * s); cx.lineTo(x, y + 30 * s); cx.stroke();
+        cx.fillStyle = '#ff9a3c'; cx.fillRect(x - 3 * s, y + 30 * s, 6 * s, 5 * s); break;
+      case 'sat': cx.save(); cx.translate(x, y); cx.rotate(NOW * 0.3 * d);
+        cx.fillStyle = '#2f5fb8'; cx.fillRect(-22 * s, -4 * s, 15 * s, 8 * s); cx.fillRect(7 * s, -4 * s, 15 * s, 8 * s);
+        cx.fillStyle = 'rgba(160,210,255,0.6)'; for (let q = -20; q < 22; q += 5) if (Math.abs(q) > 6) cx.fillRect(q * s, -4 * s, 0.8, 8 * s);
+        cx.fillStyle = '#d9b44a'; cx.fillRect(-6 * s, -5 * s, 12 * s, 10 * s);
+        if (Math.sin(NOW * 5) > 0.7) { cx.fillStyle = '#ff4d4d'; cx.fillRect(-1.5, -7 * s, 3, 3); } cx.restore(); break;
+      case 'station': cx.save(); cx.translate(x, y); cx.rotate(-0.15 * d);
+        cx.fillStyle = '#9aa3b5'; cx.fillRect(-40 * s, -1.5 * s, 80 * s, 3 * s);
+        cx.fillStyle = '#1f4fa0'; for (const px of [-38, -24, 14, 28]) { cx.fillRect(px * s, -16 * s, 10 * s, 12 * s); cx.fillRect(px * s, 4 * s, 10 * s, 12 * s); }
+        cx.fillStyle = '#e8e8ee'; cx.fillRect(-10 * s, -5 * s, 20 * s, 10 * s); cx.fillRect(-4 * s, -9 * s, 8 * s, 18 * s); cx.restore(); break;
+      case 'shoot': { const al = Math.max(0, 1 - a.t / 0.9), tx = x - d * 60 * s, ty = y - 30 * s, sg = cx.createLinearGradient(x, y, tx, ty);
+        sg.addColorStop(0, `rgba(255,255,255,${al})`); sg.addColorStop(1, 'rgba(255,255,255,0)');
+        cx.strokeStyle = sg; cx.lineWidth = 2; cx.beginPath(); cx.moveTo(x, y); cx.lineTo(tx, ty); cx.stroke(); break; }
+      case 'comet': { const tg = cx.createLinearGradient(x, y, x - d * 120 * s, y - 25 * s); tg.addColorStop(0, 'rgba(170,230,255,0.75)'); tg.addColorStop(1, 'rgba(170,230,255,0)');
+        cx.fillStyle = tg; cx.beginPath(); cx.moveTo(x, y - 5 * s); cx.lineTo(x - d * 120 * s, y - 25 * s); cx.lineTo(x, y + 5 * s); cx.fill();
+        cx.fillStyle = '#fff'; cx.beginPath(); cx.arc(x, y, 3.5 * s, 0, 6.283); cx.fill(); break; }
+    }
+  }
+  if (bolt) {
+    const al = 1 - bolt.t / 0.35; cx.lineJoin = 'round';
+    for (const [lw, aa] of [[9, 0.18], [3, 0.95]]) { cx.strokeStyle = `rgba(235,240,255,${al * aa})`; cx.lineWidth = lw; cx.beginPath(); bolt.pts.forEach(([px, py], k) => k ? cx.lineTo(px, py) : cx.moveTo(px, py)); cx.stroke(); }
+  }
+}
+function drawOverlayFx() {
+  if (fsparks.length || fws.length) {
+    cx.globalCompositeOperation = 'lighter';
+    for (const k of fws) { cx.fillStyle = `hsl(${k.hue},100%,75%)`; cx.fillRect(k.x * W - 1.5, k.y * H, 3, 9); }
+    for (const p of fsparks) { cx.globalAlpha = Math.min(1, p.life); cx.fillStyle = `hsl(${p.hue},100%,${60 + p.life * 20}%)`; cx.fillRect(p.x - 1.5, p.y - 1.5, 3, 3); }
+    cx.globalAlpha = 1; cx.globalCompositeOperation = 'source-over';
+  }
+  if (WINTER) {
+    cx.fillStyle = 'rgba(255,255,255,0.8)'; cx.beginPath();
+    for (const f of flakes) { cx.moveTo(f.x * W + f.r, f.y * H); cx.arc(f.x * W, f.y * H, f.r, 0, 6.283); }
+    cx.fill();
+  }
+}
+// Street traffic in front of the tower's base (world space).
+function drawStreet(gy) {
+  cx.fillStyle = 'rgba(255,255,255,0.12)'; for (let x = -W; x < W * 2; x += 26) cx.fillRect(x, gy + BH * 0.55, 12, 1.5);
+  for (const c of cars) {
+    const x = c.x * W * 1.6 - W * 0.3, y = gy + BH * (0.28 + c.lane * 0.5), dd = Math.sign(c.v), L = BH * 0.42;
+    cx.fillStyle = 'rgba(255,240,170,0.22)'; cx.beginPath(); cx.moveTo(x + dd * L * 0.5, y); cx.lineTo(x + dd * L * 1.6, y - 4); cx.lineTo(x + dd * L * 1.6, y + 6); cx.fill();
+    cx.fillStyle = c.col; cx.fillRect(x - L / 2, y - L * 0.2, L, L * 0.32); cx.fillRect(x - L * 0.25, y - L * 0.38, L * 0.5, L * 0.2);
+    cx.fillStyle = '#ffe9a0'; cx.fillRect(x + dd * L * 0.46 - 1, y - 2, 2.5, 2.5); cx.fillStyle = '#ff3030'; cx.fillRect(x - dd * L * 0.5 - 1, y - 2, 2, 2);
+  }
+}
+function drawPuffs() { for (const p of puffs) { cx.fillStyle = `rgba(190,185,200,${0.45 * p.life})`; cx.beginPath(); cx.arc(OX + p.x, sy(p.y), p.r, 0, 6.283); cx.fill(); } }
+// Game over: your flag on the roof, plus rooftop pieces earned by height.
+function drawRoof(tb) {
+  const k = Math.min(5, 1 / Math.max(zoom, 0.2)), u = BH * 0.5 * k, d = BH * 0.32;
+  const yTop = sy(tb.i * BH) - BH - d * 0.6, X = OX + tb.x + d * 0.5, w = tb.w;
+  if (score >= 20) { // water tower
+    const wx = X + w * 0.2; cx.fillStyle = '#6b4a35'; cx.fillRect(wx - u * 0.5, yTop - u * 0.7, u * 0.1, u * 0.7); cx.fillRect(wx + u * 0.4, yTop - u * 0.7, u * 0.1, u * 0.7);
+    cx.fillStyle = '#8a5d40'; cx.fillRect(wx - u * 0.55, yTop - u * 1.6, u * 1.1, u * 0.95); cx.fillStyle = '#5b3d2b'; cx.beginPath(); cx.moveTo(wx - u * 0.65, yTop - u * 1.6); cx.lineTo(wx, yTop - u * 2.1); cx.lineTo(wx + u * 0.65, yTop - u * 1.6); cx.fill();
+  }
+  if (score >= 30) { cx.fillStyle = '#4fb35a'; for (let q = 0; q < 4; q++) { cx.beginPath(); cx.arc(X + w * (0.42 + q * 0.07), yTop - u * 0.15, u * 0.22, 0, 6.283); cx.fill(); } }
+  if (score >= 10) { // antenna, or a spire with a beacon past orbit
+    const ax = X + w * 0.75, hgt = score >= 75 ? u * 4.2 : u * 2.4;
+    cx.strokeStyle = '#c9ced9'; cx.lineWidth = Math.max(1.5, u * 0.12); cx.beginPath(); cx.moveTo(ax, yTop); cx.lineTo(ax, yTop - hgt); cx.stroke();
+    cx.fillStyle = Math.sin(NOW * 5) > 0 ? '#ff3b3b' : '#7a1d1d'; cx.beginPath(); cx.arc(ax, yTop - hgt, u * 0.18, 0, 6.283); cx.fill();
+  }
+  if (score > 0) { // your flag, with your score on it
+    const fx = X + w * 0.55, ph = u * 3.1, fw = u * 2.4, fh = u * 1.4, top = yTop - ph;
+    cx.strokeStyle = '#e8eaf2'; cx.lineWidth = Math.max(1.5, u * 0.1); cx.beginPath(); cx.moveTo(fx, yTop); cx.lineTo(fx, top); cx.stroke();
+    cx.fillStyle = '#ff5a4e'; cx.beginPath(); cx.moveTo(fx, top);
+    for (let q = 0; q <= 8; q++) cx.lineTo(fx + fw * q / 8, top + Math.sin(NOW * 5 - q * 0.8) * u * 0.12 * q / 8);
+    for (let q = 8; q >= 0; q--) cx.lineTo(fx + fw * q / 8, top + fh + Math.sin(NOW * 5 - q * 0.8) * u * 0.12 * q / 8);
+    cx.fill(); cx.fillStyle = '#fff'; cx.font = `900 ${Math.round(fh * 0.62)}px -apple-system,Arial`; cx.textAlign = 'center'; cx.fillText(String(score), fx + fw / 2, top + fh * 0.72); cx.textAlign = 'left';
+  }
 }
 
 // ---------- Update loop ----------
 const WARN = 0.26; // a reversal blinks this long before it happens
 function update(dt) {
+  updateWorld(dt);
   if (mover && state === 'play') {
     mover.age += dt;
     const v = mover.v * (1 + wind * mover.dir);
@@ -692,7 +1069,10 @@ function update(dt) {
   if (state === 'play' || state === 'dying' || state === 'revive' || state === 'paused') skyCam = cam;
   for (const b of blocks) { if (b.glow) b.glow = Math.max(0, b.glow - dt * 3); if (b.lit) b.lit = Math.max(0, b.lit - dt * 0.8); if (b.settle) b.settle = Math.max(0, b.settle - dt * 7); }
   for (const g of rings) g.t += dt; rings = rings.filter(g => g.t < 0.5);
-  for (const c of chunks) { c.vy -= PW * 2.2 * dt; c.x += c.vx * dt; c.y += c.vy * dt; c.rot += c.vr * dt; c.life -= dt * 0.7; }
+  for (const c of chunks) {
+    c.vy -= PW * 2.2 * dt; c.x += c.vx * dt; c.y += c.vy * dt; c.rot += c.vr * dt; c.life -= dt * 0.7;
+    if (c.fatal && c.y <= 0) { c.life = 0; dust(c.x + c.w / 2); thud(0.8); }
+  }
   chunks = chunks.filter(c => c.life > 0);
   for (const p of sparks) { p.vy -= PW * 1.6 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt * 1.4; }
   sparks = sparks.filter(p => p.life > 0);
@@ -702,7 +1082,7 @@ function update(dt) {
 }
 let last = performance.now();
 function frame(now) {
-  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  const dt = Math.min(0.05, (now - last) / 1000); last = now; NOW = now / 1000;
   if (!adShowing && state !== 'paused') { update(dt); render(dt); }
   requestAnimationFrame(frame);
 }
@@ -710,7 +1090,7 @@ function frame(now) {
 // Menu backdrop: a little demo tower
 function menuTower() {
   blocks = [{ x: (PW - BASEW) / 2, w: BASEW, i: 0 }];
-  for (let i = 1; i < 3; i++) { const p = blocks[i - 1], cut = i % 3 === 0 ? PW * 0.03 : 0; blocks.push({ x: p.x + (i % 2 ? cut : 0), w: p.w - cut, i }); }
+  for (let i = 1; i < 5; i++) { const p = blocks[i - 1], cut = i % 3 === 0 ? PW * 0.03 : 0; blocks.push({ x: p.x + (i % 2 ? cut : 0), w: p.w - cut, i }); }
 }
 
 // Share card: the player's real tower under their score.
@@ -730,6 +1110,12 @@ function shareCard() {
     g.fillStyle = col.top; g.beginPath(); g.moveTo(x, y); g.lineTo(x + d, y - d * 0.6); g.lineTo(x + w + d, y - d * 0.6); g.lineTo(x + w, y); g.fill();
     g.fillStyle = col.side; g.fillRect(x, y, w, bh + 0.5);
   }
+  const tb = blocks[blocks.length - 1];
+  if (tb && score > 0) { // flag on the roof
+    const fx = left + (tb.x + tb.w * 0.5) * k, ty = baseY - (tb.i + 1) * bh - d * 0.6;
+    g.strokeStyle = '#e8eaf2'; g.lineWidth = 4; g.beginPath(); g.moveTo(fx, ty); g.lineTo(fx, ty - 70); g.stroke();
+    g.fillStyle = '#ff5a4e'; g.beginPath(); g.moveTo(fx, ty - 70); g.lineTo(fx + 62, ty - 62); g.lineTo(fx + 58, ty - 30); g.lineTo(fx, ty - 36); g.fill();
+  }
   g.fillStyle = '#fff'; g.textAlign = 'center'; g.shadowColor = 'rgba(0,0,0,0.35)'; g.shadowBlur = 24;
   g.font = '900 64px -apple-system,Arial'; g.fillText('A S C E N T', S / 2, 110);
   g.font = '900 210px -apple-system,Arial'; g.fillText(String(score), S / 2, 310);
@@ -740,8 +1126,9 @@ function shareCard() {
 
 menuTower();
 buildLayers();
+resetView();
 $('menuBest').textContent = 'BEST ' + best;
-updateNoAdsButton();
+updateNoAdsButton(); updateStylesBadge();
 requestAnimationFrame(frame);
 native('ready');
 setTimeout(() => native('bannerVisible', { visible: !adFree }), 400);
