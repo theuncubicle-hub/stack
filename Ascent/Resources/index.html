@@ -162,7 +162,8 @@
 const NATIVE = !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.game);
 function native(type, data = {}) { if (NATIVE) try { window.webkit.messageHandlers.game.postMessage({ type, ...data }); } catch (_) {} }
 const PRIVACY_URL = 'https://theuncubicle-hub.github.io/ascent/privacy.html';
-const MORE_GAMES_URL = 'https://apps.apple.com/app/id6837885256'; // ORBIT: Space Drone
+const MORE_GAMES_URL = 'https://apps.apple.com/app/id6837885256'; // ORBIT: One Tap Space Game
+const APP_STORE_URL = 'https://apps.apple.com/app/id6845392228';  // ASCENT (goes live with 1.0)
 
 // ---------- Storage ----------
 const store = {
@@ -358,7 +359,7 @@ function die() {
   state = 'dying'; shake = REDUCED_MOTION ? 0 : 0.35; wob = REDUCED_MOTION ? 0 : 1; crashSound(); haptic('heavy'); hideCombo(); stopMusic();
   setTimeout(() => {
     if (state !== 'dying') return;
-    if (!revived && rewardReady && score >= 5) openRevive(); else finish();
+    if (!revived && (rewardReady || freeRevives() > 0) && score >= 5) openRevive(); else finish();
   }, 900);
 }
 // Pause when the app goes to the background (or a call / Control Center comes up mid-run).
@@ -374,6 +375,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) pause
 let reviveTimer = null;
 function openRevive() {
   state = 'revive'; show('revive');
+  $('btnRevive').textContent = freeRevives() > 0 ? '🎁 FREE REVIVE' : '▶ KEEP STACKING';
   let left = 5.0; const arc = document.getElementById('reviveArc'), cnt = document.getElementById('reviveCount');
   const tick = () => {
     if (state !== 'revive' || adShowing) return;
@@ -410,10 +412,34 @@ function finish() {
   revealTower();
   // Asked on the 4th run, never on a run that also shows an interstitial (3, 6, 9…).
   if (gamesPlayed === 4) native('enableReminder');
+  updateShareButton(); maybeAskForRating(isNew);
   // Interstitial: every 3rd finished run, at most once every 2 minutes, never for Remove Ads buyers.
   if (NATIVE && !adFree && gamesPlayed % 3 === 0 && Date.now() - lastInterstitialAt > 120000) {
     lastInterstitialAt = Date.now(); setTimeout(() => native('showInterstitial'), 350);
   }
+}
+// ---------- Growth: share reward + rating prompt (same approach as ORBIT 1.1) ----------
+const freeRevives = () => store.get('freeRevives', 0);
+const dayKey = () => { const d = new Date(); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
+const shareRewardToday = () => store.get('shareRewardDay', '') !== dayKey();
+function shareText() {
+  return `I stacked ${score} floors in ASCENT and reached ${ZONES[zoneOf(score)].name.toLowerCase().replace(/\b\w/g, m => m.toUpperCase())}. Bet you can't beat it 🏙️🚀 Free on iPhone & iPad: ${APP_STORE_URL}`;
+}
+function updateShareButton() { $('btnShare').textContent = shareRewardToday() && !testRun ? 'SHARE 🎁' : 'SHARE'; }
+// Once a day, sharing (only when the share sheet really sent it) earns a free revive, no ad needed.
+function onShareDone(completed) {
+  if (!completed || testRun || !shareRewardToday()) return;
+  store.set('shareRewardDay', dayKey()); store.set('freeRevives', Math.min(3, freeRevives() + 1));
+  updateShareButton(); toast('🎁 THANKS! FREE REVIVE SAVED FOR YOUR NEXT RUN'); haptic('success');
+}
+// Ask for a rating at a high moment: a strong run after a few games, at most every 30 days,
+// never on a run that shows an ad or the notification prompt. Apple decides if it appears.
+function maybeAskForRating(isNew) {
+  if (!NATIVE || testRun || gamesPlayed < 5 || gamesPlayed % 3 === 0 || gamesPlayed === 4) return;
+  if (!(isNew && score >= 20) && score < 40) return;
+  if (Date.now() - store.get('rateAskedAt', 0) < 30 * 864e5) return;
+  store.set('rateAskedAt', Date.now());
+  setTimeout(() => { if (state === 'over') native('requestReview'); }, 2200);
 }
 // Game over: the camera pulls back to show the whole tower, then the card slides in.
 let revealT = null;
@@ -489,7 +515,11 @@ function onTap(e) {
 document.addEventListener('pointerdown', onTap, { passive: true });
 $('btnRetry').onclick = () => { click(); startGame(); };
 $('btnHome').onclick = () => { click(); goMenu(); };
-$('btnRevive').onclick = () => { click(); clearInterval(reviveTimer); if (NATIVE) native('showRewarded'); else doRevive(); };
+$('btnRevive').onclick = () => {
+  click(); clearInterval(reviveTimer);
+  if (freeRevives() > 0) { store.set('freeRevives', freeRevives() - 1); doRevive(); return; } // earned by sharing, no ad
+  if (NATIVE) native('showRewarded'); else doRevive();
+};
 $('btnNoRevive').onclick = () => { click(); clearInterval(reviveTimer); hide('revive'); finish(); };
 $('btnBoard').onclick = () => { click(); if (NATIVE) native('showLeaderboard'); else toast('LEADERBOARD IN THE APP'); };
 $('btnSettings').onclick = () => { click(); syncToggles(); hide('menu'); show('settings'); };
@@ -523,7 +553,7 @@ $('btnRestore').onclick = () => { click(); native('restorePurchases'); $('purcha
 $('btnPrivacy').onclick = () => { click(); window.location.href = PRIVACY_URL; };
 $('btnPrivacyOpts').onclick = () => { click(); native('privacyOptions'); };
 $('btnMore').onclick = () => { click(); window.location.href = MORE_GAMES_URL; };
-$('btnShare').onclick = () => { click(); native('shareImage', { dataUrl: shareCard(), text: `I stacked ${score} floors in ASCENT. Can you reach space? 🚀` }); };
+$('btnShare').onclick = () => { click(); native('shareImage', { dataUrl: shareCard(), text: shareText() }); };
 
 // ---------- Native events ----------
 window.nativeEvent = function (ev) {
@@ -541,6 +571,7 @@ window.nativeEvent = function (ev) {
     case 'audioReset': rebuildAudio(); break;
     case 'toast': toast(ev.message || ''); break;
     case 'pause': pause(); break;
+    case 'shareDone': onShareDone(!!ev.completed); break;
     case 'testTools': if (!TEST || $('testTools').hidden) enableTestTools(); break;
   }
 };

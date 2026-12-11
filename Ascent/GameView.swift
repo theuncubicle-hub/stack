@@ -233,6 +233,11 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
             DailyReminder.requestAndSchedule()
         case "copyText":
             UIPasteboard.general.string = data["text"] as? String
+        case "requestReview":
+            // Apple decides whether the prompt actually appears (at most 3 times a year).
+            if presentedViewController == nil, let scene = view.window?.windowScene {
+                AppStore.requestReview(in: scene)
+            }
         default:
             break
         }
@@ -259,6 +264,9 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
         if let text, !text.isEmpty { items.append(text) }
         guard !items.isEmpty else { return }
         let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        sheet.completionWithItemsHandler = { [weak self] _, completed, _, _ in
+            self?.send(["type": "shareDone", "completed": completed])
+        }
         sheet.popoverPresentationController?.sourceView = view
         sheet.popoverPresentationController?.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
         topPresenter().present(sheet, animated: true)
