@@ -213,6 +213,8 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
                 self.send(["type": "purchaseStatus", "message": purchases.status])
                 self.sendEntitlement()
             }
+        case "loadInterstitial":
+            AdsManager.shared.loadInterstitial()
         case "showInterstitial":
             AdsManager.shared.showInterstitial(from: self)
         case "showRewarded":

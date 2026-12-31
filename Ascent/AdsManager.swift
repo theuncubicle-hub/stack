@@ -160,6 +160,7 @@ final class AdsManager: NSObject, FullScreenContentDelegate, AudioVideoManagerDe
     }
 
     func reportState() {
+        onEvent?(["type": "interstitialReady", "ready": interstitial != nil])
         onEvent?(["type": "rewardReady", "ready": rewarded != nil])
         onEvent?(["type": "privacyOptions",
                   "required": ConsentInformation.shared.privacyOptionsRequirementStatus == .required])
@@ -173,7 +174,7 @@ final class AdsManager: NSObject, FullScreenContentDelegate, AudioVideoManagerDe
 
     // MARK: Interstitial (between runs; skipped for Remove Ads buyers)
 
-    private func loadInterstitial() {
+    func loadInterstitial() {
         guard sdkStarted, interstitial == nil, !loadingInterstitial else { return }
         loadingInterstitial = true
         InterstitialAd.load(with: IDs.interstitial, request: Request()) { [weak self] ad, _ in
@@ -182,12 +183,18 @@ final class AdsManager: NSObject, FullScreenContentDelegate, AudioVideoManagerDe
                 self.loadingInterstitial = false
                 self.interstitial = ad
                 ad?.fullScreenContentDelegate = self
+                self.onEvent?(["type": "interstitialReady", "ready": ad != nil])
             }
         }
     }
 
     func showInterstitial(from controller: GameViewController) {
-        guard !adFree, let ad = interstitial else { loadInterstitial(); return }
+        guard !adFree, let ad = interstitial else {
+            // The game is holding the next run for this ad; let it start.
+            onEvent?(["type": "interstitialUnavailable"])
+            loadInterstitial()
+            return
+        }
         interstitial = nil
         ad.present(from: controller.topPresenter())
     }

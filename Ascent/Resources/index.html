@@ -38,6 +38,10 @@
   .card .stats{display:flex;justify-content:space-around;margin:14px 0 6px;font-size:12px;letter-spacing:2px;opacity:.85;font-weight:700}
   .card .stats b{display:block;font-size:22px;letter-spacing:0;margin-top:2px}
   .card .btn{width:100%;margin-top:10px}
+  #adBreakCard{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:24px;box-sizing:border-box;background:#0b1030;color:#dbe8fa;text-align:center;font:15px/1.5 system-ui;touch-action:none}
+  #adBreakCard[hidden]{display:none}
+  #adBreakCard strong{font:800 22px system-ui;color:#fff;letter-spacing:.04em}
+  #adBreakCard p{margin:0}
   #over{justify-content:flex-end;padding-bottom:calc(env(safe-area-inset-bottom) + 18px)}
   #overCard{transition:opacity .35s ease-out,transform .35s cubic-bezier(.2,1.4,.4,1)}
   #overCard.out{opacity:0;transform:translateY(40px);pointer-events:none}
@@ -156,6 +160,7 @@
 
 <div id="toast"></div>
 
+<div id="adBreakCard" hidden role="status" aria-live="polite"><strong>Short ad break</strong><p>Your next tower starts right after.</p></div>
 <script>
 'use strict';
 // ---------- Native bridge ----------
@@ -173,7 +178,7 @@ const store = {
 let best = store.get('best', 0), gamesPlayed = store.get('games', 0);
 let soundOn = store.get('sound', true), hapticOn = store.get('haptic', true);
 let adFree = false, rewardReady = false, removeAdsPrice = '';
-let lastInterstitialAt = 0, adShowing = false;
+let lastInterstitialAt = 0, adShowing = false, interstitialReady = false, adDue = false, adBreak = null, adGuardUntil = 0;
 const REDUCED_MOTION = !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
 
 // ---------- Canvas ----------
@@ -349,7 +354,35 @@ function burst(x, i, n, gold) {
 }
 
 // ---------- Flow ----------
+// Ad break between runs: the ad opens BEFORE the next run starts, and only once
+// the player has stopped tapping, so game taps can't land on the ad.
+const AD_BREAK_MIN = 900, AD_BREAK_QUIET = 700, AD_BREAK_MAX = 3000, AD_OPEN_TIMEOUT = 4000;
+function startAdBreak() {
+  lastInterstitialAt = Date.now(); interstitialReady = false;
+  const now = performance.now(); adBreak = { start: now, lastTap: now, timer: 0 };
+  document.getElementById('adBreakCard').hidden = false;
+  const wait = () => {
+    if (!adBreak) return;
+    const t = performance.now(), age = t - adBreak.start;
+    if (age >= AD_BREAK_MAX || (age >= AD_BREAK_MIN && t - adBreak.lastTap >= AD_BREAK_QUIET)) {
+      adBreak.timer = setTimeout(endAdBreak, AD_OPEN_TIMEOUT); native('showInterstitial');
+    } else adBreak.timer = setTimeout(wait, 50);
+  };
+  wait();
+}
+function endAdBreak() {
+  if (!adBreak) return;
+  clearTimeout(adBreak.timer); adBreak = null; document.getElementById('adBreakCard').hidden = true;
+  adGuardUntil = performance.now() + 500; startGame();
+}
+document.getElementById('adBreakCard').addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); if (adBreak) adBreak.lastTap = performance.now(); }, { passive: false });
 function startGame() {
+  if (adBreak) return;
+  if (adDue) {
+    adDue = false;
+    if (!adFree && interstitialReady) { startAdBreak(); return; }
+    if (!adFree) native('loadInterstitial');
+  }
   hideAll(); show('hud'); native('bannerVisible', { visible: false }); native('playing', { on: true });
   resetRun(); state = 'play'; document.getElementById('score').textContent = '0';
   announceZone(0); unlockAudio(); startMusic();
@@ -415,7 +448,7 @@ function finish() {
   updateShareButton(); maybeAskForRating(isNew);
   // Interstitial: every 3rd finished run, at most once every 2 minutes, never for Remove Ads buyers.
   if (NATIVE && !adFree && gamesPlayed % 3 === 0 && Date.now() - lastInterstitialAt > 120000) {
-    lastInterstitialAt = Date.now(); setTimeout(() => native('showInterstitial'), 350);
+    adDue = true; // shown when the player starts the next run (see startAdBreak)
   }
 }
 // ---------- Growth: share reward + rating prompt (same approach as ORBIT 1.1) ----------
@@ -505,6 +538,7 @@ function updateNoAdsButton() {
 
 // ---------- Input ----------
 function onTap(e) {
+  if (adBreak || performance.now() < adGuardUntil) return;
   if (e.target.closest && e.target.closest('button')) return;
   unlockAudio();
   if (state === 'menu') { if ($('settings').hidden && $('styles').hidden) startGame(); return; }
@@ -526,7 +560,7 @@ $('btnSettings').onclick = () => { click(); syncToggles(); hide('menu'); show('s
 $('btnCloseSettings').onclick = () => { click(); hide('settings'); show('menu'); };
 // Test: start one floor below a zone, so the first drop shows the zone arriving.
 function testStartAt(z) {
-  click(); hideAll(); startGame(); testRun = true;
+  click(); hideAll(); adDue = false; startGame(); testRun = true;
   const target = ZSTART[z] - 1; if (target < 1) return;
   const b0 = blocks[0]; blocks.length = 1; chunks = [];
   for (let i = 1; i <= target; i++) blocks.push({ x: b0.x, w: b0.w, i });
@@ -562,12 +596,14 @@ window.nativeEvent = function (ev) {
     case 'price': removeAdsPrice = ev.price; updateNoAdsButton(); break;
     case 'purchaseStatus': $('purchaseStatus').textContent = ev.message || ''; toast(ev.message || ''); break;
     case 'rewardReady': rewardReady = !!ev.ready; break;
+    case 'interstitialReady': interstitialReady = !!ev.ready; break;
+    case 'interstitialUnavailable': interstitialReady = false; endAdBreak(); break;
     case 'rewardEarned': if (state === 'revive') doRevive(); break;
     case 'rewardMissed': if (state === 'revive') { hide('revive'); finish(); toast('AD CLOSED EARLY'); } break;
     case 'rewardUnavailable': if (state === 'revive') { hide('revive'); finish(); toast('NO AD AVAILABLE RIGHT NOW'); } break;
     case 'privacyOptions': $('btnPrivacyOpts').hidden = !ev.required; break;
-    case 'adOpen': adShowing = true; suspendAudio(); break;
-    case 'adClosed': adShowing = false; resumeAudio(); break;
+    case 'adOpen': if (adBreak) clearTimeout(adBreak.timer); adShowing = true; suspendAudio(); break;
+    case 'adClosed': adShowing = false; resumeAudio(); endAdBreak(); break;
     case 'audioReset': rebuildAudio(); break;
     case 'toast': toast(ev.message || ''); break;
     case 'pause': pause(); break;
